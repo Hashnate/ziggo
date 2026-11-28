@@ -18,7 +18,7 @@ class BookingProvider extends ChangeNotifier with WidgetsBindingObserver {
   WsClient get ws => _ws;
 
   /// Road routes of this customer's bookings, worked out by the server.
-  final TripRoutes routes = TripRoutes();
+  late final TripRoutes routes = TripRoutes(onChanged: notifyListeners);
 
   final _adminUpdateController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get adminUpdates => _adminUpdateController.stream;
@@ -133,11 +133,7 @@ class BookingProvider extends ChangeNotifier with WidgetsBindingObserver {
         // The server worked out a new road route (the driver left the old one,
         // or the destination changed).
         final bid = data['booking_id'];
-        if (bid is int) {
-          routes.fetch(bid).then((changed) {
-            if (changed) notifyListeners();
-          });
-        }
+        if (bid is int) routes.fetch(bid);
       } else if (event == 'admin_config_update') {
         _adminUpdateController.add(data ?? {});
       }
@@ -467,6 +463,8 @@ class BookingProvider extends ChangeNotifier with WidgetsBindingObserver {
         await _noteIfCancelled(before);
       }
       notifyListeners();
+      // A new trip stage (driver accepted, trip started): its road route now.
+      unawaited(routes.ensure(_activeBooking));
       unawaited(_resumeSharingIfOn());
     } catch (_) {}
 

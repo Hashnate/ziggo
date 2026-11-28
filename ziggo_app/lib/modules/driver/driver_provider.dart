@@ -23,7 +23,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Road routes for this driver's rides and ride requests, worked out by the
   /// server (the phone no longer asks Google every 20 m).
-  final TripRoutes routes = TripRoutes();
+  late final TripRoutes routes = TripRoutes(onChanged: notifyListeners);
 
   bool _isOnline = false;
   bool get isOnline => _isOnline;
@@ -237,11 +237,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     // changed the destination). Handled before the request catch-all below.
     if (event == 'route_changed') {
       final bid = data['booking_id'];
-      if (bid is int) {
-        routes.fetch(bid).then((changed) {
-          if (changed) notifyListeners();
-        });
-      }
+      if (bid is int) routes.fetch(bid);
       return;
     }
 
@@ -400,6 +396,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
           _queuedRide = Map<String, dynamic>.from(resp.data);
         } else {
           _activeRide = Map<String, dynamic>.from(resp.data);
+          // The road route to the pickup straight away, not on the next redraw.
+          unawaited(routes.ensure(_activeRide));
         }
       }
       notifyListeners();
@@ -603,6 +601,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
         _activeRide = null;
       } else {
         _activeRide = Map<String, dynamic>.from(resp.data);
+        unawaited(routes.ensure(_activeRide));
       }
       _syncPassengerPoint(asked);
     } catch (_) {}

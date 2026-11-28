@@ -165,8 +165,15 @@ class _MapLocationSelectionScreenState extends State<MapLocationSelectionScreen>
     }
   }
 
-  void _onConfirm() {
+  Future<void> _onConfirm() async {
     if (_currentPlace == null) return;
+    // Confirmed before the pin's address loaded: look it up now, so
+    // "Fetching address..." never becomes the pickup or drop.
+    if (_debounceTimer?.isActive == true || _currentPlace!.area == 'Fetching address...') {
+      _debounceTimer?.cancel();
+      await _resolveLocation(_currentPlace!.location);
+      if (!mounted || _currentPlace == null) return;
+    }
 
     if (_isSelectingPickup) {
       _pickup = _currentPlace;

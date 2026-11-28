@@ -183,10 +183,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   }
 
   /// The ride's road route from the server, shrunk to what is still ahead of the
-  /// driver; a straight line to where the driver is going until it arrives.
+  /// driver. Nothing while it loads; a straight line only if the server has no
+  /// route for this stage.
   List<LatLng> _rideRoutePoints(DriverProvider driver, Map<String, dynamic> ride) {
     final here = driver.currentLocation;
-    final geo = driver.routes.current(ride)?.geometry;
+    final answer = driver.routes.current(ride);
+    if (answer == null) return const [];
+    final geo = answer.geometry;
     if (geo != null) return here == null ? geo.points : geo.remaining(here);
     final started = ride['status'] == 'started';
     final lat = ((started ? ride['drop_lat'] : ride['pickup_lat']) as num?)?.toDouble();

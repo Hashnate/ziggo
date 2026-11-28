@@ -502,14 +502,18 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> with SingleTick
     }
 
     // The road route from the server for the booking's current leg, shrunk to
-    // what is still ahead of the driver; a straight line until it arrives.
-    final routeGeometry = booking.routes.current(active)?.geometry;
+    // what is still ahead of the driver. Nothing while it loads; a straight line
+    // only if the server has no route for this stage.
+    final routeAnswer = booking.routes.current(active);
+    final routeGeometry = routeAnswer?.geometry;
     final showRemainingRoute = status == 'accepted' || status == 'arrived' || status == 'started';
-    final activeRoutePoints = routeGeometry == null
-        ? [routeFrom, routeTo]
-        : (showRemainingRoute && currentDisplayLatLng != null)
-            ? routeGeometry.remaining(currentDisplayLatLng)
-            : routeGeometry.points;
+    final List<LatLng> activeRoutePoints = routeAnswer == null
+        ? const <LatLng>[]
+        : routeGeometry == null
+            ? [routeFrom, routeTo]
+            : (showRemainingRoute && currentDisplayLatLng != null)
+                ? routeGeometry.remaining(currentDisplayLatLng)
+                : routeGeometry.points;
     // The driver's next turn and the distance to it.
     final nextTurn = (routeGeometry != null &&
             currentDisplayLatLng != null &&
@@ -580,7 +584,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> with SingleTick
                   ),
               ],
               polylines: [
-                if (status != 'cancelled')
+                if (status != 'cancelled' && activeRoutePoints.length >= 2)
                   ZiggoPolyline(
                     points: activeRoutePoints,
                     strokeWidth: 4,

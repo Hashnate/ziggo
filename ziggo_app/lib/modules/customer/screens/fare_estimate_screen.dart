@@ -214,8 +214,8 @@ class _FareEstimateScreenState extends State<FareEstimateScreen> with WidgetsBin
     setState(() {
       _isDragging = true;
       _currentLocation = Place(
-        'Fetching address...',
-        'Fetching address...',
+        _fetchingLabel,
+        _fetchingLabel,
         center,
       );
     });
@@ -229,6 +229,21 @@ class _FareEstimateScreenState extends State<FareEstimateScreen> with WidgetsBin
       }
       _resolveLocation(center);
     });
+  }
+
+  static const String _fetchingLabel = 'Fetching address...';
+
+  /// The pin's place with its address loaded, so "Fetching address..." is never
+  /// handed on as the pickup: a lookup still waiting to start is done now.
+  Future<Place?> _settledPickup() async {
+    final place = _currentLocation;
+    if (place == null) return null;
+    if (_debounceTimer?.isActive == true || place.name == _fetchingLabel) {
+      _debounceTimer?.cancel();
+      if (mounted) setState(() => _isDragging = false);
+      await _resolveLocation(place.location);
+    }
+    return _currentLocation;
   }
 
   Future<void> _resolveLocation(LatLng center) async {
@@ -408,11 +423,13 @@ class _FareEstimateScreenState extends State<FareEstimateScreen> with WidgetsBin
       if (!ok) return;
     }
     if (!mounted) return;
+    final pickup = await _settledPickup();
+    if (!mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => LocationSearchScreen(
-          initialPickup: _currentLocation,
+          initialPickup: pickup,
           initialTripType: tripType,
           isTruckMode: widget.isTruckMode,
           initialStops: _stops,
@@ -423,12 +440,13 @@ class _FareEstimateScreenState extends State<FareEstimateScreen> with WidgetsBin
   }
 
   Future<void> _openAddStops() async {
-    if (_currentLocation == null) return;
+    final pickup = await _settledPickup();
+    if (pickup == null || !mounted) return;
     final result = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => AddStopsScreen(
-          pickup: _currentLocation!,
+          pickup: pickup,
           initialStops: _stops,
         ),
       ),
@@ -444,7 +462,7 @@ class _FareEstimateScreenState extends State<FareEstimateScreen> with WidgetsBin
         context,
         MaterialPageRoute(
           builder: (_) => VehicleSelectionScreen(
-            pickup: _currentLocation!,
+            pickup: pickup,
             drop: drop,
             tripType: _tripType,
             isTruckMode: widget.isTruckMode,
