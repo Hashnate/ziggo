@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 from app.config import settings
 from app.database import get_db
-from app.services import customer_map_service
+from app.services import customer_map_service, maps_service, route_service
 from app.services.gender_service import (
     LADY_DRIVER_SERVICE,
     apply_nic_gender,
@@ -2663,6 +2663,7 @@ async def admin_bookings(
             "duration_min": int(b.duration_min or 0),
             "lady_driver_requested": bool(b.lady_driver_requested),
             "booked_at": b.booked_at.isoformat() if b.booked_at else "",
+            "route_version": route_service.version(b),
         }
 
     active_bookings_json = json.dumps([_serialize_booking(b) for b in active_bookings])
@@ -2786,6 +2787,7 @@ async def admin_bookings_feed(
             "promo_code": b.promo_code or "",
             "lady_driver_requested": bool(b.lady_driver_requested),
             "booked_at": format_colombo_dt(b.booked_at, "%Y-%m-%d %H:%M") if b.booked_at else "",
+            "route_version": route_service.version(b),
         }
 
     return {
@@ -2800,6 +2802,37 @@ async def admin_bookings_feed(
             "revenue": float(revenue or 0),
             "active_count": len(active_bookings),
         },
+    }
+
+
+def _route_for_map(route: Optional[dict]) -> Optional[dict]:
+    if not route or not route.get("polyline"):
+        return None
+    return {
+        "points": [[lat, lng] for lat, lng in maps_service.decode_polyline(route["polyline"])],
+        "distance_m": route.get("distance_m"),
+        "duration_s": route.get("duration_s"),
+    }
+
+
+@router.get("/bookings/{booking_id}/route")
+async def admin_booking_route(
+    booking_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(current_admin),
+):
+    """The road route the driver and customer apps already have for this ride, for the
+    map on the Bookings page. Never asks Google: when nothing is stored the page works
+    the route out itself."""
+    b = (await db.execute(select(Booking).where(Booking.id == booking_id))).scalars().first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    found = route_service.stored(b)
+    return {
+        **found,
+        "status": b.status.value,
+        "route": _route_for_map(found["route"]),
+        "trip": _route_for_map(found["trip"]),
     }
 
 

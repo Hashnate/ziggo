@@ -234,6 +234,21 @@ async def route_for(db, b: Booking) -> dict:
         return _answer(b, leg, found)
 
 
+def stored(b: Booking) -> dict:
+    """What is already worked out for this booking, without asking Google: the route the
+    apps draw now ("route", for "leg") and the trip route (pickup -> stops -> drop).
+    The admin Bookings map draws these."""
+    data = b.trip_route or {}
+    trip = data.get("trip")
+    if b.status == BookingStatus.SEARCHING:
+        leg, route = "trip", trip
+    else:
+        leg = LEGS.get(b.status)
+        live = data.get("live") or {}
+        route = live.get("route") if leg and live.get("leg") == leg else None
+    return {"booking_id": b.id, "version": version(b), "leg": leg, "route": route, "trip": trip}
+
+
 def after_status_change(b: Booking) -> None:
     """Called by update_booking_status before it commits: a finished trip keeps no
     route, and a started trip gets its new leg on the apps' next request."""

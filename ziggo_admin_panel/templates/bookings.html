@@ -825,6 +825,7 @@
             if (b.driver_lat && b.driver_lng) {
                 if (vehicleOverlays.has(b.id)) {
                     vehicleOverlays.get(b.id).update(b.driver_lat, b.driver_lng, b.driver_heading);
+                    moveTripProgress(b.id, b.driver_lat, b.driver_lng);
                 } else {
                     var vOverlay = new VehicleTopOverlay({
                         lat: b.driver_lat,
@@ -897,6 +898,7 @@
                 cancelBtn.classList.add('hidden');
             }
         }
+        refreshTrackedRoute(b);
     }
 
     // When the tracked ride's driver last sent a GPS fix (ms). Shows whether a still
@@ -1276,6 +1278,8 @@
         }
         activeRoutePolylines = [];
         activeRoutePath = [];
+        tripProgress.clear();
+        routeDrawGen++;
     }
 
     function clearTrackedRideMarkers() {
@@ -1335,15 +1339,170 @@
         }
 
         var mainLine = new google.maps.Polyline(polyOptions);
+        mainLine.casing = casing;
         activeRoutePolylines.push(mainLine);
         return mainLine;
     }
 
-    // Draw the real road route using DirectionsService with state-aware approach & trip legs
-    function drawRoadRoute(pickupLoc, dropLoc, driverLoc, status, onRouteReady) {
-        clearActiveRoutes();
-        if (!pickupLoc || !dropLoc) return;
+    function setLinePath(line, path) {
+        if (!line) return;
+        line.setPath(path);
+        if (line.casing) line.casing.setPath(path);
+    }
 
+    function pointLat(p) { return typeof p.lat === 'function' ? p.lat() : p.lat; }
+    function pointLng(p) { return typeof p.lng === 'function' ? p.lng() : p.lng; }
+
+    // The road route the driver and customer apps already use for a ride, stored on the
+    // server (route_service). Fetched once per status and route version; this page asks
+    // Google itself only when the server has none (finished rides, drivers on app 1.1.4
+    // or older).
+    var serverRoutes = new Map();  // bookingId -> { key, promise }
+    var routeDrawGen = 0;          // bumped by clearActiveRoutes: answers for a cleared map are dropped
+    var tripProgress = new Map();  // bookingId -> { path, travelled, ahead, index } of a started trip
+    var trackedRouteDraw = null;   // what the tracked ride's route was drawn from, to redraw it when it changes
+    var LIVE_STATUSES = ['searching', 'accepted', 'arrived', 'started'];
+
+    function routeKey(b) {
+        return String(b.status || '').toLowerCase() + ':' + (b.route_version || 0);
+    }
+
+    function fetchServerRoute(b) {
+        if (!b || LIVE_STATUSES.indexOf(String(b.status || '').toLowerCase()) === -1) {
+            return Promise.resolve(null);
+        }
+        var key = routeKey(b);
+        var hit = serverRoutes.get(b.id);
+        if (hit && hit.key === key) return hit.promise;
+        var entry = { key: key, promise: null };
+        entry.promise = fetch('/admin/bookings/' + b.id + '/route', { credentials: 'same-origin' })
+            .then(function(res) { return res.ok ? res.json() : null; })
+            .catch(function() { return null; })
+            .then(function(data) {
+                if (!data && serverRoutes.get(b.id) === entry) serverRoutes.delete(b.id);
+                return data;
+            });
+        serverRoutes.set(b.id, entry);
+        return entry.promise;
+    }
+
+    function serverPath(route) {
+        return route.points.map(function(p) { return { lat: p[0], lng: p[1] }; });
+    }
+
+    // Where the driver is along a route: the nearest point within maxMeters, from fromIndex
+    // on, so the driven part never shrinks back on a route that passes a road twice.
+    function nearestOnPath(lat, lng, path, fromIndex, maxMeters) {
+        var best = null;
+        for (var i = Math.max(0, fromIndex); i < path.length - 1; i++) {
+            var res = projectPointToSegment(lat, lng, pointLat(path[i]), pointLng(path[i]),
+                                            pointLat(path[i + 1]), pointLng(path[i + 1]));
+            if (res.dist <= maxMeters && (!best || res.dist < best.dist)) {
+                best = { index: i, lat: res.lat, lng: res.lng, dist: res.dist };
+            }
+        }
+        return best;
+    }
+
+    // A started trip: the road already driven in grey, the road ahead in blue.
+    function drawTripProgress(bookingId, path, driverLoc) {
+        var travelled = renderPolyline(path, '#94A3B8', 3.5, 7, false, false);
+        var ahead = renderPolyline(path, '#2563EB', 5.5, 12, true, false);
+        if (!travelled || !ahead) return;
+        setLinePath(travelled, []);
+        tripProgress.set(bookingId, { path: path, travelled: travelled, ahead: ahead, index: 0 });
+        if (driverLoc) moveTripProgress(bookingId, driverLoc.lat, driverLoc.lng);
+    }
+
+    function moveTripProgress(bookingId, lat, lng) {
+        var tp = tripProgress.get(bookingId);
+        if (!tp || lat == null || lng == null) return;
+        var at = nearestOnPath(lat, lng, tp.path, tp.index, 80);
+        if (!at) return;  // off the route: leave the lines until a new route comes
+        tp.index = at.index;
+        var point = { lat: at.lat, lng: at.lng };
+        setLinePath(tp.travelled, tp.path.slice(0, at.index + 1).concat([point]));
+        setLinePath(tp.ahead, [point].concat(tp.path.slice(at.index + 1)));
+    }
+
+    // Draws the route stored on the server; false when it has nothing to draw for this ride.
+    function drawServerRoute(server, b, driverLoc, onRouteReady) {
+        if (!server || !server.leg) return false;
+        var route = server.route;
+        var path;
+        if (server.leg === 'trip') {
+            if (!route) return false;
+            path = serverPath(route);
+            renderPolyline(path, '#2563EB', 5, 11, false, false);
+        } else if (server.leg === 'to_pickup') {
+            var trip = server.trip ? serverPath(server.trip) : null;
+            if (!route && !(trip && server.status === 'arrived')) return false;
+            if (trip) renderPolyline(trip, '#64748B', 3.5, 8, false, true);
+            if (!route) {
+                activeRoutePath = trip;  // the driver is at the pickup: only the trip ahead
+                return true;
+            }
+            path = serverPath(route);
+            renderPolyline(path, '#0284C7', 5.5, 12, true, false);
+        } else if (server.leg === 'to_drop') {
+            route = route || server.trip;  // just started: the apps have not asked for this leg yet
+            if (!route) return false;
+            path = serverPath(route);
+            drawTripProgress(b.id, path, driverLoc);
+        } else {
+            return false;
+        }
+        activeRoutePath = path;
+        if (onRouteReady) {
+            onRouteReady({
+                distanceText: route.distance_m != null ? (route.distance_m / 1000).toFixed(1) + ' km' : '',
+                durationText: route.duration_s != null ? Math.max(1, Math.round(route.duration_s / 60)) + ' min' : '',
+                path: path,
+                status: server.status
+            });
+        }
+        return true;
+    }
+
+    // Draw a ride's road route: the one stored on the server when there is one, else from Google.
+    // Callers clear the old lines first (clearActiveRoutes).
+    function drawRoadRoute(pickupLoc, dropLoc, driverLoc, status, onRouteReady, b) {
+        if (!pickupLoc || !dropLoc) return;
+        var gen = routeDrawGen;
+        if (b && b.id === currentTrackedBookingId) {
+            trackedRouteDraw = {
+                bookingId: b.id, key: routeKey(b), status: String(b.status || '').toLowerCase(),
+                pickupLoc: pickupLoc, dropLoc: dropLoc, onRouteReady: onRouteReady
+            };
+        }
+        fetchServerRoute(b).then(function(server) {
+            if (gen !== routeDrawGen) return;
+            if (!drawServerRoute(server, b, driverLoc, onRouteReady)) {
+                drawRouteFromGoogle(pickupLoc, dropLoc, driverLoc, status, onRouteReady, b, gen);
+            }
+        });
+    }
+
+    // The tracked ride changed on the server: a new stage or destination re-tracks it, a new
+    // route (the driver left the old one) is drawn again where the vehicle is now.
+    function refreshTrackedRoute(b) {
+        var drawn = trackedRouteDraw;
+        if (!drawn || !b || drawn.bookingId !== b.id || b.id !== currentTrackedBookingId) return;
+        if (routeKey(b) === drawn.key) return;
+        var status = String(b.status || '').toLowerCase();
+        if (LIVE_STATUSES.indexOf(status) === -1) return;
+        if (status !== drawn.status || b.drop_lat !== drawn.dropLoc.lat || b.drop_lng !== drawn.dropLoc.lng) {
+            trackBooking(b);
+            return;
+        }
+        var overlay = vehicleOverlays.get(b.id);
+        clearActiveRoutes();
+        drawRoadRoute(drawn.pickupLoc, drawn.dropLoc, overlay ? { lat: overlay.lat, lng: overlay.lng } : null,
+                      b.status, drawn.onRouteReady, b);
+    }
+
+    // No route stored on the server: ask Google from this page, with state-aware approach & trip legs
+    function drawRouteFromGoogle(pickupLoc, dropLoc, driverLoc, status, onRouteReady, b, gen) {
         var normStatus = String(status || '').toLowerCase();
 
         // 1. Driver accepted / arrived: show live Approach route (Driver -> Pickup) + Planned route (Pickup -> Dropoff)
@@ -1353,6 +1512,7 @@
                 destination: pickupLoc,
                 travelMode: google.maps.TravelMode.DRIVING
             }, function(appRes, appStatus) {
+                if (gen !== routeDrawGen) return;
                 var appPath = (appStatus === google.maps.DirectionsStatus.OK)
                     ? appRes.routes[0].overview_path
                     : [driverLoc, pickupLoc];
@@ -1366,6 +1526,7 @@
                     destination: dropLoc,
                     travelMode: google.maps.TravelMode.DRIVING
                 }, function(tripRes, tripStatus) {
+                    if (gen !== routeDrawGen) return;
                     var tripPath = (tripStatus === google.maps.DirectionsStatus.OK)
                         ? tripRes.routes[0].overview_path
                         : [pickupLoc, dropLoc];
@@ -1386,7 +1547,7 @@
             return;
         }
 
-        // 2. Ride Started: show live Trip route (Driver -> Dropoff) + Covered trail (Pickup -> Driver)
+        // 2. Ride Started: show live Trip route (Driver -> Dropoff), greyed behind the driver as they go
         if (normStatus === 'started') {
             var originLoc = driverLoc || pickupLoc;
             directionsService.route({
@@ -1394,17 +1555,13 @@
                 destination: dropLoc,
                 travelMode: google.maps.TravelMode.DRIVING
             }, function(tripRes, tripStatus) {
+                if (gen !== routeDrawGen) return;
                 var tripPath = (tripStatus === google.maps.DirectionsStatus.OK)
                     ? tripRes.routes[0].overview_path
                     : [originLoc, dropLoc];
 
-                renderPolyline(tripPath, '#2563EB', 5.5, 12, true, false);
+                drawTripProgress(b ? b.id : null, tripPath, driverLoc);
                 activeRoutePath = tripPath;
-
-                // If driver has moved ahead from pickup, show covered trail
-                if (driverLoc && haversineMeters(pickupLoc.lat, pickupLoc.lng, driverLoc.lat, driverLoc.lng) > 80) {
-                    renderPolyline([pickupLoc, driverLoc], '#94A3B8', 3, 7, false, true);
-                }
 
                 if (onRouteReady && tripRes && tripRes.routes[0] && tripRes.routes[0].legs[0]) {
                     var leg = tripRes.routes[0].legs[0];
@@ -1425,6 +1582,7 @@
             destination: dropLoc,
             travelMode: google.maps.TravelMode.DRIVING
         }, function(result, dirStatus) {
+            if (gen !== routeDrawGen) return;
             var path = (dirStatus === google.maps.DirectionsStatus.OK)
                 ? result.routes[0].overview_path
                 : [pickupLoc, dropLoc];
@@ -1511,7 +1669,7 @@
 
             // Draw road route for active bookings
             if (pickupLoc && dropLoc) {
-                drawRoadRoute(pickupLoc, dropLoc, driverLoc, b.status);
+                drawRoadRoute(pickupLoc, dropLoc, driverLoc, b.status, null, b);
             }
         });
 
@@ -1660,7 +1818,7 @@
                     overlay.update(snap.lat, snap.lng, overlay.heading, snap.bearing);
                 }
             }
-        });
+        }, b);
 
         // Fit map bounds
         map.fitBounds(bounds, { top: 80, right: 40, bottom: 50, left: 40 });
@@ -1898,13 +2056,15 @@
             if (vehicleOverlays.has(currentTrackedBooking.id)) {
                 vehicleOverlays.get(currentTrackedBooking.id).update(lat, lng, heading, snapBearing);
             }
+            moveTripProgress(currentTrackedBooking.id, d.lat, d.lng);
             return;
         }
 
         // 2. Overview map: update vehicle overlay
-        vehicleOverlays.forEach(function(v) {
+        vehicleOverlays.forEach(function(v, bookingId) {
             if (v.driverId === d.id) {
                 v.update(d.lat, d.lng, d.heading);
+                moveTripProgress(bookingId, d.lat, d.lng);
             }
         });
     }
