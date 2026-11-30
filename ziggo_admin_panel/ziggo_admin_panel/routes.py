@@ -939,6 +939,7 @@ async def admin_drivers(
                     User.email.ilike(search_term),
                     Driver.vehicle_number.ilike(search_term),
                     Driver.vehicle_model.ilike(search_term),
+                    Driver.area.ilike(search_term),
                 )
             )
         gender_clause = _driver_gender_clause(gender)
@@ -1032,14 +1033,15 @@ async def admin_drivers_export(
     search: str = "",
     scope: Optional[str] = None,
     gender: str = "all",
+    format: str = "csv",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
-    """Download the driver list as CSV. Supports exporting all registered drivers,
+    """Download the driver list as CSV or Excel. Supports exporting all registered drivers,
     draft / incomplete signups, or all drivers including draft profiles."""
     import csv
     import io
-    from fastapi.responses import Response
+    from fastapi.responses import Response, StreamingResponse
     from sqlalchemy import and_, or_
 
     is_submitted_driver = and_(Driver.vehicle_number.isnot(None), Driver.vehicle_number != "")
@@ -1089,6 +1091,7 @@ async def admin_drivers_export(
                 User.email.ilike(search_term),
                 Driver.vehicle_number.ilike(search_term),
                 Driver.vehicle_model.ilike(search_term),
+                Driver.area.ilike(search_term),
             )
         )
     gender_clause = _driver_gender_clause(gender)
@@ -1120,6 +1123,100 @@ async def admin_drivers_export(
             if dtype:
                 docs_by_driver[did].add(dtype)
 
+    headers = [
+        "ID", "Name", "Phone", "Email", "NIC", "Area", "License", "Vehicle Type", "Vehicle No",
+        "Model", "Color", "Year", "Status", "Completion %", "Completed Fields", "Completed Docs",
+        "Missing Items", "Online", "Rating", "Total Rides",
+        "Total Earnings (Rs.)", "Joined Date", "Gender", "Female Passengers Only",
+    ]
+
+    if format in ("excel", "xlsx"):
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Drivers"
+
+        header_font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
+        header_fill = PatternFill("solid", fgColor="E63946")
+        center_align = Alignment(horizontal="center", vertical="center")
+        left_align = Alignment(horizontal="left", vertical="center")
+        thin = Side(style="thin", color="DDDDDD")
+        thin_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+        for col_idx, h in enumerate(headers, start=1):
+            cell = ws.cell(row=1, column=col_idx, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center_align
+            cell.border = thin_border
+
+        for row_idx, d in enumerate(drivers, start=2):
+            u = d.user
+            comp = calculate_driver_completion(d, u, docs_by_driver.get(d.id, set()))
+
+            if not d.vehicle_number or not d.nic_number:
+                status_label = "Draft / Incomplete Signup"
+            elif not d.is_approved or (d.status and (d.status == DriverStatus.PENDING or d.status.value == "pending")):
+                status_label = "Pending Review"
+            elif d.status and (d.status == DriverStatus.SUSPENDED or d.status.value == "suspended"):
+                status_label = "Suspended"
+            elif d.is_online:
+                status_label = "Online"
+            else:
+                status_label = "Offline"
+
+            joined_str = u.created_at.strftime("%Y-%m-%d %H:%M") if (u and u.created_at) else ""
+
+            row_data = [
+                d.id,
+                u.full_name if u else "",
+                u.phone_number if u else "",
+                u.email if u else "",
+                d.nic_number or "",
+                d.area or "",
+                d.license_number or "",
+                d.vehicle_type or "",
+                d.vehicle_number or "",
+                d.vehicle_model or "",
+                d.vehicle_color or "",
+                d.vehicle_year or "",
+                status_label,
+                f"{comp['completion_pct']}%",
+                f"{comp['completed_fields_count']}/{comp['total_fields_count']}",
+                f"{comp['completed_docs_count']}/{comp['total_docs_count']}",
+                ", ".join(comp["missing_items"]),
+                "Yes" if d.is_online else "No",
+                float(u.rating or 0) if u else 0,
+                int(u.total_rides or 0) if u else 0,
+                float(d.total_earnings or 0),
+                joined_str,
+                gender_label(u) if u else "Not set",
+                "Yes" if female_passengers_only(d) and u and u.gender == "female" else "No",
+            ]
+            fill = PatternFill("solid", fgColor="FFFFFF") if row_idx % 2 == 0 else PatternFill("solid", fgColor="F8F9FA")
+            for col_idx, val in enumerate(row_data, start=1):
+                cell = ws.cell(row=row_idx, column=col_idx, value=val)
+                cell.border = thin_border
+                cell.fill = fill
+                cell.alignment = left_align
+
+        for col_idx in range(1, len(headers) + 1):
+            ws.column_dimensions[get_column_letter(col_idx)].width = 18
+
+        ws.freeze_panes = "A2"
+        buf_xlsx = io.BytesIO()
+        wb.save(buf_xlsx)
+        buf_xlsx.seek(0)
+        xlsx_filename = filename.replace(".csv", ".xlsx")
+        return StreamingResponse(
+            buf_xlsx,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{xlsx_filename}"'},
+        )
+
     def _csv_cell(val):
         if val is None:
             return ""
@@ -1131,12 +1228,7 @@ async def admin_drivers_export(
 
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow([
-        "ID", "Name", "Phone", "Email", "NIC", "License", "Vehicle Type", "Vehicle No",
-        "Model", "Color", "Year", "Status", "Completion %", "Completed Fields", "Completed Docs",
-        "Missing Items", "Online", "Rating", "Total Rides",
-        "Total Earnings (Rs.)", "Joined Date", "Gender", "Female Passengers Only",
-    ])
+    w.writerow(headers)
     for d in drivers:
         u = d.user
         comp = calculate_driver_completion(d, u, docs_by_driver.get(d.id, set()))
@@ -1163,6 +1255,7 @@ async def admin_drivers_export(
             _csv_cell(u.phone_number if u else ""),
             _csv_cell(u.email if u else ""),
             _csv_cell(d.nic_number or ""),
+            _csv_cell(d.area or ""),
             _csv_cell(d.license_number or ""),
             _csv_cell(d.vehicle_type or ""),
             _csv_cell(d.vehicle_number or ""),
@@ -1239,6 +1332,7 @@ async def admin_drivers_new_submit(
     vehicle_number: str = Form(...),
     vehicle_model: str = Form(...),
     vehicle_color: str = Form(...),
+    area: str = Form(""),
     is_approved: str = Form(""),
     relative_name: str = Form(""),
     relative_contact: str = Form(""),
@@ -1271,6 +1365,7 @@ async def admin_drivers_new_submit(
         "vehicle_number": vehicle_number,
         "vehicle_model": vehicle_model,
         "vehicle_color": vehicle_color,
+        "area": area,
         "is_approved": is_approved,
         "relative_name": relative_name,
         "relative_contact": relative_contact,
@@ -1362,6 +1457,7 @@ async def admin_drivers_new_submit(
         vehicle_number=vehicle_number,
         vehicle_model=vehicle_model,
         vehicle_color=vehicle_color,
+        area=area.strip() if area and area.strip() else None,
         is_approved=approved,
         is_online=False,
         status=DriverStatus.APPROVED if approved else DriverStatus.PENDING,
@@ -1631,6 +1727,7 @@ async def admin_drivers_edit_submit(
     vehicle_number: str = Form(...),
     vehicle_model: str = Form(...),
     vehicle_color: str = Form(...),
+    area: str = Form(""),
     is_approved: str = Form(""),
     remove_photo: str = Form(""),
     gender: str = Form("auto"),
@@ -1738,6 +1835,7 @@ async def admin_drivers_edit_submit(
     d.vehicle_number = vehicle_number
     d.vehicle_model = vehicle_model
     d.vehicle_color = vehicle_color
+    d.area = area.strip() if area and area.strip() else None
     d.relative_name = relative_name or None
     d.relative_contact = relative_contact or None
     d.relative_relationship = relative_relationship or None

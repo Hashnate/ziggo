@@ -43,6 +43,7 @@ class AdminDriverCreateRequest(BaseModel):
     vehicle_number: str
     vehicle_model: str
     vehicle_color: str
+    area: Optional[str] = None
     auto_approve: bool = True
 
 
@@ -85,6 +86,7 @@ class DriverProfileResponse(BaseModel):
     account_holder_name: Optional[str] = None
     account_number: Optional[str] = None
     branch_name: Optional[str] = None
+    area: Optional[str] = None
 
     class Config:
         from_attributes = True

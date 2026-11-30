@@ -114,6 +114,7 @@ async def create_driver(
         vehicle_number=body.vehicle_number,
         vehicle_model=body.vehicle_model,
         vehicle_color=body.vehicle_color,
+        area=body.area.strip() if body.area and body.area.strip() else None,
         is_approved=body.auto_approve,
         is_online=False,
         status=DriverStatus.APPROVED if body.auto_approve else DriverStatus.PENDING,

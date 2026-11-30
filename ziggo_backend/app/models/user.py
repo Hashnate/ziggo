@@ -163,6 +163,7 @@ class Driver(Base):
     branch_name = Column(String(100), nullable=True)
     # Lady drivers can choose to be offered female passengers only.
     female_passengers_only = Column(Boolean, nullable=False, default=False)
+    area = Column(String(100), nullable=True)
 
 
     user = relationship("User", back_populates="driver_profile")

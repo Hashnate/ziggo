@@ -167,6 +167,7 @@ PENDING_COLUMNS: Iterable[tuple[str, str, str]] = (
     ("bookings", "trip_route", "JSON"),
     ("users", "app_version", "VARCHAR(20)"),
     ("users", "app_platform", "VARCHAR(10)"),
+    ("drivers", "area", "VARCHAR(100)"),
 )
 
 
