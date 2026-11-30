@@ -10,7 +10,7 @@ import urllib.parse
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Request, Form, Depends, HTTPException, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from itsdangerous import URLSafeSerializer, BadSignature
@@ -150,8 +150,9 @@ BRANDING_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "branding")
 RESTAURANT_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "restaurants")
 PRODUCT_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "items")
 JOB_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "jobs")
+MENU_ITEM_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "menu_items")
 
-for _d in (UPLOAD_DIR, CATEGORY_UPLOAD_DIR, VEHICLE_UPLOAD_DIR, BRANDING_UPLOAD_DIR, RESTAURANT_UPLOAD_DIR, PRODUCT_UPLOAD_DIR, JOB_UPLOAD_DIR):
+for _d in (UPLOAD_DIR, CATEGORY_UPLOAD_DIR, VEHICLE_UPLOAD_DIR, BRANDING_UPLOAD_DIR, RESTAURANT_UPLOAD_DIR, PRODUCT_UPLOAD_DIR, JOB_UPLOAD_DIR, MENU_ITEM_UPLOAD_DIR):
     try:
         os.makedirs(_d, exist_ok=True)
     except OSError:
@@ -200,6 +201,27 @@ async def _save_restaurant_image(photo: UploadFile | None) -> str | None:
     with open(fpath, "wb") as f:
         f.write(data)
     return f"/static/uploads/restaurants/{fname}"
+
+
+async def _save_menu_item_image(photo: UploadFile | None) -> str | None:
+    if photo is None or not photo.filename:
+        return None
+    ext = os.path.splitext(photo.filename)[1].lower()
+    if ext not in ALLOWED_PHOTO_EXTS:
+        raise HTTPException(status_code=400, detail="Image must be JPG, PNG, WEBP, or AVIF")
+    data = await photo.read()
+    if len(data) == 0:
+        return None
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail="Image must be under 5 MB")
+    from app.utils.image import process_image_upload
+    data = process_image_upload(data, is_profile=False)
+    import secrets
+    fname = f"{secrets.token_hex(8)}{ext}"
+    fpath = os.path.join(MENU_ITEM_UPLOAD_DIR, fname)
+    with open(fpath, "wb") as f:
+        f.write(data)
+    return f"/static/uploads/menu_items/{fname}"
 
 
 async def _save_product_image(photo: UploadFile | None) -> str | None:
@@ -457,7 +479,7 @@ async def admin_login_post(
         minutes_left = max(1, int((_LOCKOUT_DURATION_SECONDS - (now - last_attempt)) // 60) + 1)
         return templates.TemplateResponse(
             request, "login.html",
-            {"request": request, "error": f"Account locked due to too many failed attempts. Try again in {minutes_left} minute(s) or reset password below."},
+            {"request": request, "error": f"Account locked due to too many failed attempts. Try again in {minutes_left} minute(s) or reset password below.", "phone_number": phone_number},
             status_code=403,
         )
 
@@ -470,7 +492,7 @@ async def admin_login_post(
         _FAILED_LOGIN_ATTEMPTS[phone_number] = (attempts + 1, now)
         return templates.TemplateResponse(
             request, "login.html",
-            {"request": request, "error": "Invalid credentials"},
+            {"request": request, "error": "Invalid credentials", "phone_number": phone_number},
             status_code=401,
         )
     
@@ -6158,6 +6180,7 @@ async def admin_restaurant_add_item(
     description: str = Form(""),
     price: float = Form(...),
     category_id: int = Form(...),
+    image: UploadFile | None = File(None),
     image_url: str = Form(""),
     is_veg: str = Form(""),
     prep_time_min: int = Form(15),
@@ -6170,6 +6193,9 @@ async def admin_restaurant_add_item(
     from decimal import Decimal
     from app.models import MenuItem
 
+    saved_image = await _save_menu_item_image(image)
+    final_image_url = saved_image or image_url.strip() or None
+
     db.add(
         MenuItem(
             restaurant_id=restaurant_id,
@@ -6177,7 +6203,7 @@ async def admin_restaurant_add_item(
             name=name.strip(),
             description=description.strip() or None,
             price=Decimal(str(price)),
-            image_url=image_url.strip() or None,
+            image_url=final_image_url,
             is_available=True,
             is_veg=bool(is_veg),
             prep_time_min=prep_time_min,
@@ -6231,7 +6257,9 @@ async def admin_restaurant_edit_item(
     description: str = Form(""),
     price: float = Form(...),
     category_id: int = Form(...),
+    image: UploadFile | None = File(None),
     image_url: str = Form(""),
+    clear_image: str = Form(""),
     is_veg: str = Form(""),
     prep_time_min: int = Form(15),
     has_portions: str = Form(""),
@@ -6244,11 +6272,17 @@ async def admin_restaurant_edit_item(
     from app.models import MenuItem
     item = (await db.execute(select(MenuItem).where(MenuItem.id == item_id, MenuItem.restaurant_id == restaurant_id))).scalars().first()
     if item:
+        saved_image = await _save_menu_item_image(image)
         item.name = name.strip()
         item.description = description.strip() or None
         item.price = Decimal(str(price))
         item.category_id = category_id
-        item.image_url = image_url.strip() or None
+        if bool(clear_image):
+            item.image_url = None
+        elif saved_image:
+            item.image_url = saved_image
+        elif image_url.strip():
+            item.image_url = image_url.strip()
         item.is_veg = bool(is_veg)
         item.prep_time_min = prep_time_min
         item.has_portions = bool(has_portions)
@@ -6268,9 +6302,15 @@ async def admin_restaurant_delete_item(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_superadmin_or_admin),
 ):
-    from app.models import MenuItem
+    from app.models import MenuItem, FoodOrderItem
+    from sqlalchemy import update
     item = (await db.execute(select(MenuItem).where(MenuItem.id == item_id, MenuItem.restaurant_id == restaurant_id))).scalars().first()
     if item:
+        await db.execute(
+            update(FoodOrderItem)
+            .where(FoodOrderItem.menu_item_id == item_id)
+            .values(menu_item_id=None)
+        )
         await db.delete(item)
         await db.commit()
     return RedirectResponse(url=f"/admin/restaurants/{restaurant_id}", status_code=303)
@@ -9561,11 +9601,24 @@ async def admin_withdrawals(
     page: int = 1,
     search: Optional[str] = None,
     q: Optional[str] = None,
+    filter: Optional[str] = "all",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
     search_term = (search or q or "").strip()
-    data = await fin.get_withdrawals_data(db, page=page, page_size=20, search=search_term)
+    filter_type = (filter or "all").strip().lower()
+    data = await fin.get_withdrawals_data(db, page=page, page_size=20, search=search_term, filter_type=filter_type)
+    page_range = data.get("page_range") or []
+    if len(page_range) > 7:
+        tot_p = data.get("total_pages", 1)
+        cur_p = data.get("page", 1)
+        sp = max(1, cur_p - 2)
+        ep = min(tot_p, cur_p + 2)
+        if cur_p <= 2:
+            ep = min(tot_p, 5)
+        if cur_p >= tot_p - 1:
+            sp = max(1, tot_p - 4)
+        page_range = list(range(sp, ep + 1))
     return templates.TemplateResponse(
         request, "withdrawals.html",
         {
@@ -9574,13 +9627,17 @@ async def admin_withdrawals(
             "total_pending": data["total_pending"],
             "rows": data["rows"],
             "history": data["history"],
+            "payouts_history": data.get("payouts_history", data["history"]),
+            "driver_paid_history": data.get("driver_paid_history", []),
             "total_pages": data["total_pages"],
             "start_idx": data["start_idx"],
             "end_idx": data["end_idx"],
             "total_drivers": data["total_drivers"],
             "page": data["page"],
-            "page_range": data["page_range"],
+            "page_range": page_range,
             "search": search_term,
+            "current_filter": filter_type,
+            "filter_counts": data.get("filter_counts", {"all": 0, "pending": 0, "settlement": 0}),
         },
     )
 
@@ -9614,6 +9671,7 @@ async def admin_withdrawals_export(
     end_date: Optional[str] = None,
     search: Optional[str] = None,
     driver_id: Optional[int] = None,
+    kind: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
@@ -9626,15 +9684,22 @@ async def admin_withdrawals_export(
     from sqlalchemy.orm import selectinload
     from app.models import DriverPayout, Driver, User
 
-    where_clauses = [
-        or_(
-            DriverPayout.kind.is_(None),
-            and_(
-                DriverPayout.kind != fin.WALLET_PAYMENT,
-                DriverPayout.kind != fin.COMMISSION_PAYMENT,
-            ),
-        )
-    ]
+    is_driver_paid = (kind or "").strip().lower() in ("driver_paid", "commission", "commission_payment")
+
+    if is_driver_paid:
+        where_clauses = [
+            DriverPayout.kind.in_([fin.COMMISSION_PAYMENT, fin.WALLET_PAYMENT])
+        ]
+    else:
+        where_clauses = [
+            or_(
+                DriverPayout.kind.is_(None),
+                and_(
+                    DriverPayout.kind != fin.WALLET_PAYMENT,
+                    DriverPayout.kind != fin.COMMISSION_PAYMENT,
+                ),
+            )
+        ]
 
     if driver_id:
         where_clauses.append(DriverPayout.driver_id == driver_id)
@@ -9679,10 +9744,13 @@ async def admin_withdrawals_export(
     payouts = q.scalars().all()
 
     now_colombo = datetime.now(COLOMBO_TZ)
-    filename_base = f"ziggo-driver-payouts-{now_colombo.strftime('%Y%m%d')}"
+    if is_driver_paid:
+        filename_base = f"ziggo-driver-payments-to-ziggo-{now_colombo.strftime('%Y%m%d')}"
+    else:
+        filename_base = f"ziggo-driver-payouts-{now_colombo.strftime('%Y%m%d')}"
 
     headers = [
-        "Payout ID",
+        "Payment ID" if is_driver_paid else "Payout ID",
         "Date & Time",
         "Driver ID",
         "Driver Name",
@@ -9694,7 +9762,7 @@ async def admin_withdrawals_export(
         "Account Number",
         "Account Holder",
         "Amount (Rs.)",
-        "Payout Type",
+        "Payment Type" if is_driver_paid else "Payout Type",
         "Method / Reference / Notes",
         "Status",
     ]
@@ -9720,13 +9788,21 @@ async def admin_withdrawals_export(
             amt = p.amount or Decimal("0")
             total_amount += amt
 
-            kind = p.kind or "payout"
-            if kind == "payout":
-                payout_type = "Direct Payout"
-            elif kind in ("bonus", "incentive_paid"):
-                payout_type = "Incentive / Bonus"
+            if is_driver_paid:
+                if p.kind == fin.COMMISSION_PAYMENT:
+                    payout_type = "Commission Payment"
+                elif p.kind == fin.WALLET_PAYMENT:
+                    payout_type = "Bonus Wallet Payment"
+                else:
+                    payout_type = "Commission Settlement"
             else:
-                payout_type = kind.replace("_", " ").title()
+                kind_val = p.kind or "payout"
+                if kind_val == "payout":
+                    payout_type = "Direct Payout"
+                elif kind_val in ("bonus", "incentive_paid"):
+                    payout_type = "Incentive / Bonus"
+                else:
+                    payout_type = kind_val.replace("_", " ").title()
 
             date_str = format_colombo_dt(p.created_at, "%Y-%m-%d %H:%M:%S")
 
@@ -9763,7 +9839,7 @@ async def admin_withdrawals_export(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Driver Payouts"
+    ws.title = "Driver Payments to Ziggo" if is_driver_paid else "Driver Payouts"
     ws.append(headers)
 
     header_fill = PatternFill(start_color="1E40AF", end_color="1E40AF", fill_type="solid")
@@ -9790,13 +9866,21 @@ async def admin_withdrawals_export(
         amount_val = float(p.amount or 0)
         total_amount += (p.amount or Decimal("0"))
 
-        kind = p.kind or "payout"
-        if kind == "payout":
-            payout_type = "Direct Payout"
-        elif kind in ("bonus", "incentive_paid"):
-            payout_type = "Incentive / Bonus"
+        if is_driver_paid:
+            if p.kind == fin.COMMISSION_PAYMENT:
+                payout_type = "Commission Payment"
+            elif p.kind == fin.WALLET_PAYMENT:
+                payout_type = "Bonus Wallet Payment"
+            else:
+                payout_type = "Commission Settlement"
         else:
-            payout_type = kind.replace("_", " ").title()
+            kind_val = p.kind or "payout"
+            if kind_val == "payout":
+                payout_type = "Direct Payout"
+            elif kind_val in ("bonus", "incentive_paid"):
+                payout_type = "Incentive / Bonus"
+            else:
+                payout_type = kind_val.replace("_", " ").title()
 
         date_str = format_colombo_dt(p.created_at, "%Y-%m-%d %H:%M:%S")
 
@@ -9891,6 +9975,7 @@ async def admin_withdrawals_pending_export(
     format: str = "xlsx",
     search: Optional[str] = None,
     q: Optional[str] = None,
+    filter: Optional[str] = "all",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
@@ -9901,10 +9986,16 @@ async def admin_withdrawals_pending_export(
     from fastapi.responses import Response
 
     search_term = (search or q or "").strip()
-    data = await fin.get_withdrawals_data(db, page=1, page_size=100000, search=search_term)
+    filter_type = (filter or "all").strip().lower()
+    data = await fin.get_withdrawals_data(db, page=1, page_size=100000, search=search_term, filter_type=filter_type)
     rows = data.get("rows", [])
     now_colombo = datetime.now(COLOMBO_TZ)
-    filename_base = f"ziggo-pending-driver-withdrawals-{now_colombo.strftime('%Y%m%d')}"
+    if filter_type == "settlement":
+        filename_base = f"ziggo-settlement-owed-drivers-{now_colombo.strftime('%Y%m%d')}"
+    elif filter_type == "pending":
+        filename_base = f"ziggo-pending-driver-withdrawals-{now_colombo.strftime('%Y%m%d')}"
+    else:
+        filename_base = f"ziggo-all-drivers-withdrawals-{now_colombo.strftime('%Y%m%d')}"
 
     headers = [
         "Driver ID", "Name", "Phone Number", "Vehicle Number", "Vehicle Type",
@@ -10071,15 +10162,44 @@ async def admin_finance_drivers(
     request: Request,
     page: int = 1,
     sort: str = "latest_ride",
+    q: str = "",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
     if sort not in ("latest_ride", "earnings", "total_earnings"):
         sort = "latest_ride"
     rows = await fin.driver_finance_table(db, sort_by=sort)
+
+    # Search filter: name, driver_id, or phone
+    search = q.strip().lower()
+    if search:
+        filtered = []
+        for r in rows:
+            name_match = search in (r.get("name") or "").lower()
+            id_match = search in str(r.get("driver_id") or "")
+            phone_match = search in (r.get("phone") or "").lower().replace(" ", "")
+            if name_match or id_match or phone_match:
+                filtered.append(r)
+        rows = filtered
+
+    total = len(rows)
+
+    summary = {
+        "total_earnings": sum(float(r.get("total_earnings") or 0) for r in rows),
+        "settlement_amount": sum(float(r.get("settlement_amount") or 0) for r in rows),
+        "this_month": sum(float(r.get("this_month") or 0) for r in rows),
+        "this_week": sum(float(r.get("this_week") or 0) for r in rows),
+        "today": sum(float(r.get("today") or 0) for r in rows),
+        "total_rides": sum(int(r.get("rides") or 0) for r in rows),
+        "total_food": sum(int(r.get("food_deliveries") or 0) for r in rows),
+        "total_market": sum(int(r.get("market_deliveries") or 0) for r in rows),
+        "online_drivers_count": sum(1 for r in rows if r.get("is_online")),
+        "owing_drivers_count": sum(1 for r in rows if (r.get("settlement_amount") or 0) > 0),
+        "total_drivers": total,
+    }
+
     limit = 50
     offset = (page - 1) * limit
-    total = len(rows)
     total_pages = (total + limit - 1) // limit
     paginated_rows = rows[offset:offset+limit]
 
@@ -10091,16 +10211,150 @@ async def admin_finance_drivers(
         request, "finance_drivers.html",
         {
             "request": request,
-            "active_page": "finance",
+            "active_page": "driver-earnings",
             "rows": paginated_rows,
             "page": page,
             "sort": sort,
+            "q": q,
+            "summary": summary,
             "total_pages": total_pages,
             "total_drivers": total,
             "start_idx": start_idx,
             "end_idx": end_idx,
             "page_range": page_range,
         },
+    )
+
+
+@router.get("/finance/drivers/export/excel")
+async def admin_finance_drivers_export_excel(
+    request: Request,
+    sort: str = "latest_ride",
+    q: str = "",
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(current_admin),
+):
+    """Export driver earnings table as an Excel (.xlsx) file."""
+    import io
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    if sort not in ("latest_ride", "earnings", "total_earnings"):
+        sort = "latest_ride"
+    rows = await fin.driver_finance_table(db, sort_by=sort)
+
+    # Apply same search filter
+    search = q.strip().lower()
+    if search:
+        filtered = []
+        for r in rows:
+            name_match = search in (r.get("name") or "").lower()
+            id_match = search in str(r.get("driver_id") or "")
+            phone_match = search in (r.get("phone") or "").lower().replace(" ", "")
+            if name_match or id_match or phone_match:
+                filtered.append(r)
+        rows = filtered
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Driver Earnings"
+
+    # Styles
+    header_font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
+    header_fill = PatternFill("solid", fgColor="E63946")  # Ziggo brand red
+    sub_header_fill = PatternFill("solid", fgColor="F1FAEE")
+    center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    right_align = Alignment(horizontal="right", vertical="center")
+    left_align = Alignment(horizontal="left", vertical="center")
+    thin = Side(style="thin", color="DDDDDD")
+    thin_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    # Title row
+    ws.merge_cells("A1:K1")
+    title_cell = ws["A1"]
+    title_cell.value = "Driver Earnings & Payouts Report"
+    title_cell.font = Font(name="Calibri", bold=True, size=14, color="E63946")
+    title_cell.alignment = center_align
+    ws.row_dimensions[1].height = 28
+
+    # Subtitle
+    ws.merge_cells("A2:K2")
+    subtitle = ws["A2"]
+    subtitle.value = (
+        f"Generated: {datetime.now().strftime('%d %b %Y %I:%M %p')}  |  "
+        f"Total Drivers: {len(rows)}"
+        + (f"  |  Search: '{q}'" if q else "")
+    )
+    subtitle.font = Font(name="Calibri", italic=True, size=10, color="888888")
+    subtitle.alignment = center_align
+    ws.row_dimensions[2].height = 18
+
+    # Header row
+    headers = [
+        "Driver ID", "Driver Name", "Mobile Number", "Vehicle Type",
+        "Status", "Total Earnings (Rs.)", "Settlement Owed (Rs.)",
+        "This Month (Rs.)", "This Week (Rs.)", "Today (Rs.)",
+        "Rides", "Food Deliveries", "Market Deliveries",
+    ]
+    for col_idx, header in enumerate(headers, start=1):
+        cell = ws.cell(row=3, column=col_idx, value=header)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = thin_border
+    ws.row_dimensions[3].height = 22
+
+    # Data rows
+    for row_idx, r in enumerate(rows, start=4):
+        status_str = "ONLINE" if r.get("is_online") else (r.get("status") or "—").upper()
+        row_data = [
+            r.get("driver_id"),
+            r.get("name") or "—",
+            r.get("phone") or "—",
+            (r.get("vehicle_type") or "—").capitalize(),
+            status_str,
+            round(r.get("total_earnings") or 0, 2),
+            round(r.get("settlement_amount") or 0, 2),
+            round(r.get("this_month") or 0, 2),
+            round(r.get("this_week") or 0, 2),
+            round(r.get("today") or 0, 2),
+            r.get("rides") or 0,
+            r.get("food_deliveries") or 0,
+            r.get("market_deliveries") or 0,
+        ]
+        fill = PatternFill("solid", fgColor="FFFFFF") if row_idx % 2 == 0 else PatternFill("solid", fgColor="F8F9FA")
+        for col_idx, value in enumerate(row_data, start=1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=value)
+            cell.border = thin_border
+            cell.fill = fill
+            if col_idx in (1, 11, 12, 13):
+                cell.alignment = center_align
+            elif col_idx in (6, 7, 8, 9, 10):
+                cell.alignment = right_align
+                cell.number_format = '#,##0.00'
+            else:
+                cell.alignment = left_align
+        ws.row_dimensions[row_idx].height = 16
+
+    # Column widths
+    col_widths = [10, 24, 18, 14, 10, 20, 20, 16, 16, 14, 8, 16, 16]
+    for i, width in enumerate(col_widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+
+    # Freeze header rows
+    ws.freeze_panes = "A4"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    from datetime import datetime as dt
+    fname = f"driver_earnings_{dt.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 

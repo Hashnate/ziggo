@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1154,6 +1154,7 @@ async def get_withdrawals_data(
     page: int = 1,
     page_size: int = 10,
     search: Optional[str] = None,
+    filter_type: Optional[str] = None,
 ) -> dict:
     from app.models import DriverPayout
     # Fetch all driver payouts grouped by driver
@@ -1202,6 +1203,22 @@ async def get_withdrawals_data(
             "settlement_amount": settlement,
         })
 
+    # Filter counts before filtering and pagination
+    filter_counts = {
+        "all": len(rows),
+        "pending": sum(1 for r in rows if r.get("pending", 0) > 0),
+        "settlement": sum(1 for r in rows if r.get("settlement_amount", 0) > 0),
+    }
+
+    # Filter by financial status if requested:
+    # 'pending' = Admin needs to pay driver (pending > 0)
+    # 'settlement' / 'settlement_owed' = Driver needs to pay admin (settlement_amount > 0)
+    filter_norm = (filter_type or "all").strip().lower()
+    if filter_norm == "pending":
+        rows = [r for r in rows if r.get("pending", 0) > 0]
+    elif filter_norm in ("settlement", "settlement_owed"):
+        rows = [r for r in rows if r.get("settlement_amount", 0) > 0]
+
     # Filter rows by search term if provided (matches vehicle plate #, phone, or name)
     if search and search.strip():
         q_raw = search.strip().lower()
@@ -1236,29 +1253,61 @@ async def get_withdrawals_data(
     
     paginated_rows = rows[start_idx:end_idx]
     
-    # Recent payouts history
+    # Recent payouts history (Ziggo paid to drivers) and driver payments to Ziggo
     from sqlalchemy.orm import selectinload
-    hist_q = await db.execute(
+    payouts_q = await db.execute(
         select(DriverPayout)
-        .options(selectinload(DriverPayout.user))
-        .where(or_(DriverPayout.kind == None, DriverPayout.kind != WALLET_PAYMENT))  # noqa: E711
+        .options(selectinload(DriverPayout.user), selectinload(DriverPayout.driver))
+        .where(
+            or_(
+                DriverPayout.kind == None,
+                and_(
+                    DriverPayout.kind != WALLET_PAYMENT,
+                    DriverPayout.kind != COMMISSION_PAYMENT,
+                ),
+            )
+        )
         .order_by(DriverPayout.created_at.desc())
-        .limit(50)
+        .limit(100)
     )
-    history = hist_q.scalars().all()
+    payouts_history = payouts_q.scalars().all()
 
-    page_range = list(range(1, total_pages + 1))
+    driver_paid_q = await db.execute(
+        select(DriverPayout)
+        .options(selectinload(DriverPayout.user), selectinload(DriverPayout.driver))
+        .where(
+            or_(
+                DriverPayout.kind == COMMISSION_PAYMENT,
+                DriverPayout.kind == WALLET_PAYMENT,
+            )
+        )
+        .order_by(DriverPayout.created_at.desc())
+        .limit(100)
+    )
+    driver_paid_history = driver_paid_q.scalars().all()
+
+    start_p = max(1, page - 2)
+    end_p = min(total_pages, page + 2)
+    if page <= 2:
+        end_p = min(total_pages, 5)
+    if page >= total_pages - 1:
+        start_p = max(1, total_pages - 4)
+    page_range = list(range(start_p, end_p + 1))
     
     return {
         "total_pending": float(total_pending_all),
         "rows": paginated_rows,
-        "history": history,
+        "history": payouts_history,
+        "payouts_history": payouts_history,
+        "driver_paid_history": driver_paid_history,
         "total_pages": total_pages,
         "start_idx": start_idx + 1 if total_drivers > 0 else 0,
         "end_idx": end_idx,
         "total_drivers": total_drivers,
         "page": page,
         "page_range": page_range,
+        "filter_counts": filter_counts,
+        "current_filter": filter_norm,
     }
 
 

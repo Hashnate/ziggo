@@ -117,7 +117,9 @@ async def _send_to_token(
         return False, "not initialised"
 
     event = (data or {}).get("event")
-    urgent = event in _URGENT_EVENTS
+    status = str((data or {}).get("status", "")).lower()
+    is_cancelled = status in ("cancelled", "canceled") or bool(event and "cancel" in str(event).lower())
+    urgent = (event in _URGENT_EVENTS) and not is_cancelled
     is_food = event in {
         "food_order_update",
         "order_update",
@@ -481,10 +483,14 @@ def _format(event: str, payload: dict) -> tuple[str, str]:
         message = payload.get("message", "Sent you a message")
         return (f"New message from {sender}", message)
     if event in ("food_order_update", "order_update"):
-      status = payload.get("status", "")
-      return ("Order update", f"Your food order is now {status}.")
+        status = payload.get("status", "")
+        if str(status).lower() in ("cancelled", "canceled"):
+            return ("Order Cancelled", "Your food order has been cancelled.")
+        return ("Order update", f"Your food order is now {status}.")
     if event == "market_order_update":
         status = payload.get("status", "")
+        if str(status).lower() in ("cancelled", "canceled"):
+            return ("Order Cancelled", "Your market order has been cancelled.")
         return ("Order update", f"Your market order is now {status}.")
     if event in ("ride_taken", "order_taken", "market_order_taken"):
         return ("Ride taken", "Another driver accepted this request")

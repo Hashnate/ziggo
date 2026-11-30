@@ -45,15 +45,16 @@
                 <p class="text-xs text-ziggo-muted mt-1" style="font-family:'Courier New',ui-monospace,monospace;letter-spacing:.2px;"><span class="text-ziggo font-bold">Pending</span> = total earnings − sum of withdrawals already paid out.</p>
             </div>
         </div>
-        <a href="/admin/withdrawals/pending/export{% if search %}?search={{ search|urlencode }}{% endif %}" class="inline-flex items-center gap-2 px-3 py-1.5 bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 rounded-xl text-xs font-bold transition shadow-sm" title="Export Pending Balances to Excel">
+        <a href="/admin/withdrawals/pending/export?filter={{ current_filter or 'all' }}{% if search %}&search={{ search|urlencode }}{% endif %}" class="inline-flex items-center gap-2 px-3 py-1.5 bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 rounded-xl text-xs font-bold transition shadow-sm" title="Export Pending Balances to Excel">
             <i class="fas fa-file-excel text-emerald-600"></i> Export Pending
         </a>
     </div>
 
-    <!-- Quick Search Bar (Vehicle #, Phone, Name) -->
-    <div class="px-5 py-3 border-b border-gray-100 bg-white">
-        <form method="get" action="/admin/withdrawals" class="flex flex-wrap items-center gap-2.5 max-w-2xl">
-            <div class="relative flex-1 min-w-[280px]">
+    <!-- Quick Search Bar & Financial Filters -->
+    <div class="px-5 py-3 border-b border-gray-100 bg-white flex flex-wrap items-center justify-between gap-3">
+        <form method="get" action="/admin/withdrawals" class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px] max-w-xl">
+            <input type="hidden" name="filter" value="{{ current_filter or 'all' }}">
+            <div class="relative flex-1 min-w-[220px]">
                 <span class="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400 flex items-center justify-center">
                     <i class="fas fa-search text-xs"></i>
                 </span>
@@ -69,16 +70,38 @@
                 <i class="fas fa-search text-[11px]"></i> Search
             </button>
             {% if search %}
-            <a href="/admin/withdrawals" 
+            <a href="/admin/withdrawals{% if current_filter and current_filter != 'all' %}?filter={{ current_filter }}{% endif %}" 
                class="h-[38px] px-3.5 bg-gray-100 border border-gray-200 text-gray-700 rounded-xl font-bold text-xs hover:bg-gray-200 transition inline-flex items-center justify-center gap-1.5 flex-shrink-0">
                 <i class="fas fa-times text-[11px]"></i> Clear
             </a>
-            <span class="text-xs text-gray-500 font-medium ml-1 flex items-center gap-1.5">
-                <span class="inline-block w-1.5 h-1.5 rounded-full bg-ziggo"></span>
-                Found: <strong class="text-ziggo font-bold">{{ total_drivers|num }}</strong>
-            </span>
             {% endif %}
         </form>
+
+        <!-- Financial Status Filter Segmented Control -->
+        <div class="inline-flex p-1 bg-gray-100 rounded-xl border border-gray-200/70 shadow-sm flex-wrap items-center gap-1">
+            <a href="/admin/withdrawals?filter=all{% if search %}&search={{ search|urlencode }}{% endif %}" 
+               class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 {% if not current_filter or current_filter == 'all' %}bg-white text-ziggo font-black shadow-sm{% else %}text-gray-500 hover:text-gray-900{% endif %}">
+                <i class="fas fa-users text-[11px]"></i>
+                <span>All Drivers</span>
+                <span class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold {% if not current_filter or current_filter == 'all' %}bg-blue-50 text-ziggo{% else %}bg-gray-200 text-gray-600{% endif %}">{{ filter_counts.all|num if filter_counts else total_drivers|num }}</span>
+            </a>
+
+            <a href="/admin/withdrawals?filter=pending{% if search %}&search={{ search|urlencode }}{% endif %}" 
+               class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 {% if current_filter == 'pending' %}bg-white text-emerald-700 font-black shadow-sm{% else %}text-gray-500 hover:text-emerald-700{% endif %}">
+                <span class="inline-block w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span>Pending Payout</span>
+                <span class="text-[10px] text-gray-400 font-normal hidden sm:inline">(Admin to Driver)</span>
+                <span class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold {% if current_filter == 'pending' %}bg-emerald-100 text-emerald-800{% else %}bg-emerald-50 text-emerald-700{% endif %}">{{ filter_counts.pending|num if filter_counts else 0 }}</span>
+            </a>
+
+            <a href="/admin/withdrawals?filter=settlement{% if search %}&search={{ search|urlencode }}{% endif %}" 
+               class="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 {% if current_filter == 'settlement' %}bg-white text-rose-700 font-black shadow-sm{% else %}text-gray-500 hover:text-rose-700{% endif %}">
+                <span class="inline-block w-2 h-2 rounded-full bg-rose-500"></span>
+                <span>Settlement Owed</span>
+                <span class="text-[10px] text-gray-400 font-normal hidden sm:inline">(Driver to Admin)</span>
+                <span class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold {% if current_filter == 'settlement' %}bg-rose-100 text-rose-800{% else %}bg-rose-50 text-rose-700{% endif %}">{{ filter_counts.settlement|num if filter_counts else 0 }}</span>
+            </a>
+        </div>
     </div>
 
     <div class="overflow-x-auto">
@@ -174,15 +197,24 @@
                 {% else %}
                 <tr>
                     <td colspan="8" class="px-6 py-12 text-center text-gray-400">
-                        {% if search %}
+                        {% if search or (current_filter and current_filter != 'all') %}
                         <div class="flex flex-col items-center justify-center">
                             <div class="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center text-gray-400 mb-2">
-                                <i class="fas fa-search text-base"></i>
+                                <i class="fas fa-filter text-base"></i>
                             </div>
                             <p class="text-sm font-bold text-gray-700">No matching drivers found</p>
-                            <p class="text-xs text-gray-400 mt-1">No driver matched vehicle number, phone, or name: "<span class="text-gray-600 font-semibold">{{ search }}</span>"</p>
+                            <p class="text-xs text-gray-400 mt-1">
+                                {% if search %}
+                                No driver matched query "<span class="text-gray-600 font-semibold">{{ search }}</span>"
+                                {% endif %}
+                                {% if current_filter == 'pending' %}
+                                with pending payout balance owed by admin.
+                                {% elif current_filter in ('settlement', 'settlement_owed') %}
+                                with settlement balance owed to admin.
+                                {% endif %}
+                            </p>
                             <a href="/admin/withdrawals" class="mt-3 px-3 py-1.5 bg-white border border-gray-200 text-ziggo text-xs font-bold rounded-lg hover:bg-gray-50 transition">
-                                Clear search filter
+                                Reset filters
                             </a>
                         </div>
                         {% else %}
@@ -204,21 +236,35 @@
         </p>
         <div class="flex items-center gap-1.5">
             {% if page > 1 %}
-                <a href="/admin/withdrawals?page={{ page - 1 }}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
+                <a href="/admin/withdrawals?page={{ page - 1 }}{% if current_filter and current_filter != 'all' %}&filter={{ current_filter }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
             {% else %}
                 <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Previous</span>
+            {% endif %}
+
+            {% if page_range and page_range[0] > 1 %}
+                <a href="/admin/withdrawals?page=1{% if current_filter and current_filter != 'all' %}&filter={{ current_filter }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">1</a>
+                {% if page_range[0] > 2 %}
+                    <span class="px-2 py-1.5 text-gray-400 text-xs font-bold select-none">...</span>
+                {% endif %}
             {% endif %}
 
             {% for p in page_range %}
                 {% if p == page %}
                     <span class="px-3 py-1.5 rounded-lg bg-ziggo text-white text-xs font-black">{{ p }}</span>
                 {% else %}
-                    <a href="/admin/withdrawals?page={{ p }}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
+                    <a href="/admin/withdrawals?page={{ p }}{% if current_filter and current_filter != 'all' %}&filter={{ current_filter }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
                 {% endif %}
             {% endfor %}
 
+            {% if page_range and page_range[-1] < total_pages %}
+                {% if page_range[-1] < total_pages - 1 %}
+                    <span class="px-2 py-1.5 text-gray-400 text-xs font-bold select-none">...</span>
+                {% endif %}
+                <a href="/admin/withdrawals?page={{ total_pages }}{% if current_filter and current_filter != 'all' %}&filter={{ current_filter }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ total_pages }}</a>
+            {% endif %}
+
             {% if page < total_pages %}
-                <a href="/admin/withdrawals?page={{ page + 1 }}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
+                <a href="/admin/withdrawals?page={{ page + 1 }}{% if current_filter and current_filter != 'all' %}&filter={{ current_filter }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
             {% else %}
                 <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Next</span>
             {% endif %}
@@ -228,16 +274,40 @@
 </div>
 
 <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-    <div class="p-5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
-        <div>
-            <h3 class="font-black text-ziggo-ink">Payout & Transfer History</h3>
-            <p class="text-xs text-gray-400 mt-0.5">Audit log of all payouts issued to drivers.</p>
+    <div class="p-5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-4">
+            <div>
+                <h3 class="font-black text-ziggo-ink text-base" id="historySectionTitle">Payout & Transfer History</h3>
+                <p class="text-xs text-gray-400 mt-0.5" id="historySectionSubtitle">Audit log of all payouts issued to drivers.</p>
+            </div>
+
+            <!-- Segmented Tab Switcher -->
+            <div class="inline-flex p-1 bg-gray-100 rounded-xl border border-gray-200/70 shadow-sm">
+                <button type="button" 
+                        id="tabBtnPayouts" 
+                        onclick="switchHistoryTab('payouts')"
+                        class="px-3.5 py-1.5 rounded-lg text-xs font-black transition flex items-center gap-1.5 bg-white text-ziggo shadow-sm">
+                    <i class="fas fa-hand-holding-usd text-[11px] text-emerald-600"></i>
+                    <span>Paid to Drivers</span>
+                    <span class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700" id="badgePayoutsCount">{{ (payouts_history | length)|num }}</span>
+                </button>
+                <button type="button" 
+                        id="tabBtnDriverPaid" 
+                        onclick="switchHistoryTab('driver_paid')"
+                        class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-gray-500 hover:text-gray-800">
+                    <i class="fas fa-money-bill-wave text-[11px] text-blue-600"></i>
+                    <span>Driver Paid to Ziggo</span>
+                    <span class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600" id="badgeDriverPaidCount">{{ (driver_paid_history | length)|num }}</span>
+                </button>
+            </div>
         </div>
+
         <div class="flex items-center gap-2">
             <!-- Export dropdown / buttons -->
             <div class="relative inline-block text-left" id="payoutExportDropdownContainer">
                 <div class="inline-flex rounded-xl shadow-sm">
-                    <a href="/admin/withdrawals/export?format=xlsx" 
+                    <a href="/admin/withdrawals/export?format=xlsx&kind=payout" 
+                       id="quickExportXlsx"
                        class="inline-flex items-center gap-2 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-l-xl text-xs font-bold transition shadow-sm"
                        title="Export to Excel (.xlsx)">
                         <i class="fas fa-file-excel"></i> Export Excel
@@ -252,16 +322,16 @@
                 </div>
                 
                 <div id="payoutExportMenu" class="hidden absolute right-0 mt-2 w-64 rounded-2xl bg-white shadow-xl border border-gray-100 z-50 py-2 ring-1 ring-black/5">
-                    <a href="/admin/withdrawals/export?format=xlsx" class="flex items-start gap-3 px-4 py-2.5 hover:bg-emerald-50/70 transition group text-left">
+                    <a href="/admin/withdrawals/export?format=xlsx&kind=payout" id="quickMenuExportXlsx" class="flex items-start gap-3 px-4 py-2.5 hover:bg-emerald-50/70 transition group text-left">
                         <div class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center flex-shrink-0 mt-0.5">
                             <i class="fas fa-file-excel text-xs"></i>
                         </div>
                         <div>
                             <p class="text-xs font-bold text-gray-800 group-hover:text-emerald-700">Excel Spreadsheet (.xlsx)</p>
-                            <p class="text-[10px] text-gray-400">Formatted spreadsheet with totals & bank details</p>
+                            <p class="text-[10px] text-gray-400">Formatted spreadsheet with totals & details</p>
                         </div>
                     </a>
-                    <a href="/admin/withdrawals/export?format=csv" class="flex items-start gap-3 px-4 py-2.5 hover:bg-blue-50/70 transition group text-left">
+                    <a href="/admin/withdrawals/export?format=csv&kind=payout" id="quickMenuExportCsv" class="flex items-start gap-3 px-4 py-2.5 hover:bg-blue-50/70 transition group text-left">
                         <div class="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center flex-shrink-0 mt-0.5">
                             <i class="fas fa-file-csv text-xs"></i>
                         </div>
@@ -283,10 +353,12 @@
                 </div>
             </div>
             
-            <span class="text-xs font-bold text-gray-400 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-100">{{ (history | length)|num }} records</span>
+            <span class="text-xs font-bold text-gray-400 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-100" id="historyTotalBadge">{{ (payouts_history | length)|num }} records</span>
         </div>
     </div>
-    <div class="overflow-x-auto">
+
+    <!-- Tab 1: Paid to Drivers -->
+    <div id="panelPayouts" class="overflow-x-auto">
         <table class="w-full text-left">
             <thead class="bg-ziggo-canvas/70 text-[11px] uppercase tracking-wider text-ziggo-faint font-black">
                 <tr>
@@ -297,10 +369,15 @@
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-                {% for h in history %}
-                <tr class="hover:bg-gray-50">
+                {% for h in payouts_history %}
+                <tr class="hover:bg-gray-50 transition">
                     <td class="px-6 py-3 text-xs text-gray-500 whitespace-nowrap">{{ h.created_at|colombo_dt("%Y-%m-%d %H:%M") }}</td>
-                    <td class="px-6 py-3 text-sm font-semibold">{{ h.user.full_name if h.user else '—' }}</td>
+                    <td class="px-6 py-3 text-sm font-semibold">
+                        <div>{{ h.user.full_name if h.user else '—' }}</div>
+                        {% if h.user and h.user.phone_number %}
+                        <span class="text-[11px] text-gray-400 font-mono">{{ h.user.phone_number }}</span>
+                        {% endif %}
+                    </td>
                     <td class="px-6 py-3 text-right text-sm font-black text-emerald-600">Rs.{{ "{:,.2f}".format(h.amount|float) }}</td>
                     <td class="px-6 py-3 text-xs text-gray-600">
                         <span class="inline-flex items-center gap-1.5 bg-gray-100 px-2 py-0.5 rounded text-[11px] font-semibold text-gray-800">
@@ -310,6 +387,57 @@
                 </tr>
                 {% else %}
                 <tr><td colspan="4" class="px-6 py-10 text-center text-gray-400">No payouts recorded yet</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Tab 2: Driver Paid to Ziggo -->
+    <div id="panelDriverPaid" class="overflow-x-auto hidden">
+        <table class="w-full text-left">
+            <thead class="bg-ziggo-canvas/70 text-[11px] uppercase tracking-wider text-ziggo-faint font-black">
+                <tr>
+                    <th class="px-6 py-3">Date</th>
+                    <th class="px-6 py-3">Driver</th>
+                    <th class="px-6 py-3 text-right">Amount</th>
+                    <th class="px-6 py-3">Payment Type</th>
+                    <th class="px-6 py-3">Method / Ref</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for h in driver_paid_history %}
+                <tr class="hover:bg-gray-50 transition">
+                    <td class="px-6 py-3 text-xs text-gray-500 whitespace-nowrap">{{ h.created_at|colombo_dt("%Y-%m-%d %H:%M") }}</td>
+                    <td class="px-6 py-3 text-sm font-semibold">
+                        <div>{{ h.user.full_name if h.user else '—' }}</div>
+                        {% if h.user and h.user.phone_number %}
+                        <span class="text-[11px] text-gray-400 font-mono">{{ h.user.phone_number }}</span>
+                        {% endif %}
+                    </td>
+                    <td class="px-6 py-3 text-right text-sm font-black text-blue-700">Rs.{{ "{:,.2f}".format(h.amount|float) }}</td>
+                    <td class="px-6 py-3 text-xs">
+                        {% if h.kind == 'commission_payment' %}
+                            <span class="inline-flex items-center gap-1 bg-blue-50 text-blue-700 border border-blue-100 px-2.5 py-1 rounded-full text-[11px] font-bold">
+                                <i class="fas fa-check-circle text-[10px]"></i> Commission Payment
+                            </span>
+                        {% elif h.kind == 'wallet_payment' %}
+                            <span class="inline-flex items-center gap-1 bg-purple-50 text-purple-700 border border-purple-100 px-2.5 py-1 rounded-full text-[11px] font-bold">
+                                <i class="fas fa-wallet text-[10px]"></i> Bonus Wallet
+                            </span>
+                        {% else %}
+                            <span class="inline-flex items-center gap-1 bg-gray-100 text-gray-700 px-2.5 py-1 rounded-full text-[11px] font-bold">
+                                <i class="fas fa-receipt text-[10px]"></i> Settlement
+                            </span>
+                        {% endif %}
+                    </td>
+                    <td class="px-6 py-3 text-xs text-gray-600">
+                        <span class="inline-flex items-center gap-1.5 bg-gray-100 px-2 py-0.5 rounded text-[11px] font-semibold text-gray-800">
+                            <i class="fas fa-receipt text-gray-400"></i> {{ h.description or 'Direct Commission Settlement' }}
+                        </span>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="px-6 py-10 text-center text-gray-400">No driver payments to Ziggo recorded yet</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -471,6 +599,76 @@ function togglePayoutExportMenu(e) {
     if (menu) menu.classList.toggle('hidden');
 }
 
+function switchHistoryTab(tab) {
+    const isPayouts = tab === 'payouts';
+    const panelPayouts = document.getElementById('panelPayouts');
+    const panelDriverPaid = document.getElementById('panelDriverPaid');
+    const btnPayouts = document.getElementById('tabBtnPayouts');
+    const btnDriverPaid = document.getElementById('tabBtnDriverPaid');
+    const title = document.getElementById('historySectionTitle');
+    const subtitle = document.getElementById('historySectionSubtitle');
+    const totalBadge = document.getElementById('historyTotalBadge');
+    const exportKindInput = document.getElementById('payoutExportKindInput');
+    const quickXlsx = document.getElementById('quickExportXlsx');
+    const quickCsv = document.getElementById('quickMenuExportCsv');
+    const quickMenuXlsx = document.getElementById('quickMenuExportXlsx');
+    const exportModalTitle = document.getElementById('exportModalTitle');
+    const exportModalSubtitle = document.getElementById('exportModalSubtitle');
+
+    if (isPayouts) {
+        if (panelPayouts) panelPayouts.classList.remove('hidden');
+        if (panelDriverPaid) panelDriverPaid.classList.add('hidden');
+        if (btnPayouts) {
+            btnPayouts.className = 'px-3.5 py-1.5 rounded-lg text-xs font-black transition flex items-center gap-1.5 bg-white text-ziggo shadow-sm';
+            const b = document.getElementById('badgePayoutsCount');
+            if (b) b.className = 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700';
+        }
+        if (btnDriverPaid) {
+            btnDriverPaid.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-gray-500 hover:text-gray-800';
+            const b = document.getElementById('badgeDriverPaidCount');
+            if (b) b.className = 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600';
+        }
+        if (title) title.innerText = 'Payout & Transfer History';
+        if (subtitle) subtitle.innerText = 'Audit log of all payouts issued to drivers.';
+        if (totalBadge) totalBadge.innerText = '{{ (payouts_history | length)|num }} records';
+        if (exportKindInput) exportKindInput.value = 'payout';
+        if (quickXlsx) quickXlsx.href = '/admin/withdrawals/export?format=xlsx&kind=payout';
+        if (quickMenuXlsx) quickMenuXlsx.href = '/admin/withdrawals/export?format=xlsx&kind=payout';
+        if (quickCsv) quickCsv.href = '/admin/withdrawals/export?format=csv&kind=payout';
+        if (exportModalTitle) exportModalTitle.innerText = 'Export Payout History';
+        if (exportModalSubtitle) exportModalSubtitle.innerText = 'Select date range to export driver payout records';
+    } else {
+        if (panelPayouts) panelPayouts.classList.add('hidden');
+        if (panelDriverPaid) panelDriverPaid.classList.remove('hidden');
+        if (btnPayouts) {
+            btnPayouts.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-gray-500 hover:text-gray-800';
+            const b = document.getElementById('badgePayoutsCount');
+            if (b) b.className = 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600';
+        }
+        if (btnDriverPaid) {
+            btnDriverPaid.className = 'px-3.5 py-1.5 rounded-lg text-xs font-black transition flex items-center gap-1.5 bg-white text-ziggo shadow-sm';
+            const b = document.getElementById('badgeDriverPaidCount');
+            if (b) b.className = 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700';
+        }
+        if (title) title.innerText = 'Driver Paid to Ziggo History';
+        if (subtitle) subtitle.innerText = 'Audit log of commission settlements and payments received from drivers.';
+        if (totalBadge) totalBadge.innerText = '{{ (driver_paid_history | length)|num }} records';
+        if (exportKindInput) exportKindInput.value = 'driver_paid';
+        if (quickXlsx) quickXlsx.href = '/admin/withdrawals/export?format=xlsx&kind=driver_paid';
+        if (quickMenuXlsx) quickMenuXlsx.href = '/admin/withdrawals/export?format=xlsx&kind=driver_paid';
+        if (quickCsv) quickCsv.href = '/admin/withdrawals/export?format=csv&kind=driver_paid';
+        if (exportModalTitle) exportModalTitle.innerText = 'Export Driver Payments to Ziggo';
+        if (exportModalSubtitle) exportModalSubtitle.innerText = 'Select date range to export driver commission payments';
+    }
+}
+
+window.addEventListener('DOMContentLoaded', function() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'driver_paid') {
+        switchHistoryTab('driver_paid');
+    }
+});
+
 function openPayoutExportDateModal() {
     const menu = document.getElementById('payoutExportMenu');
     if (menu) menu.classList.add('hidden');
@@ -507,8 +705,8 @@ document.addEventListener('click', function(e) {
                     <i class="fas fa-file-excel"></i>
                 </div>
                 <div>
-                    <h3 class="text-base font-black text-ziggo-ink">Export Payout History</h3>
-                    <p class="text-xs text-gray-400">Select date range to export driver payout records</p>
+                    <h3 class="text-base font-black text-ziggo-ink" id="exportModalTitle">Export Payout History</h3>
+                    <p class="text-xs text-gray-400" id="exportModalSubtitle">Select date range to export driver payout records</p>
                 </div>
             </div>
             <button type="button" onclick="closePayoutExportModal()" class="w-8 h-8 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100">
@@ -516,6 +714,7 @@ document.addEventListener('click', function(e) {
             </button>
         </div>
         <form method="GET" action="/admin/withdrawals/export" class="p-6 space-y-4">
+            <input type="hidden" name="kind" id="payoutExportKindInput" value="payout">
             <div class="grid grid-cols-2 gap-3">
                 <div>
                     <label class="block text-xs font-bold text-gray-500 uppercase mb-1">From Date</label>

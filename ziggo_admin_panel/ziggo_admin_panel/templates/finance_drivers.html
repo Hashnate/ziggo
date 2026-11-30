@@ -3,25 +3,220 @@
 {% block page_title %}Driver earnings{% endblock %}
 {% block content %}
 <div class="space-y-4">
-    <a href="/admin/finance" class="inline-flex items-center text-sm font-bold text-gray-500 hover:text-ziggo">
-        <i class="fas fa-arrow-left mr-2"></i> Back to overview
-    </a>
-    <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        <div class="p-6 border-b border-gray-100 flex items-baseline justify-between">
-            <div>
-                <h3 class="font-black text-ziggo">Driver earnings & payouts</h3>
-                <p class="text-xs text-gray-400 mt-1">Sum of driver_earnings on completed rides + 80% of delivery fees on food/market.</p>
-            </div>
-            <p class="text-sm font-bold text-gray-500">{{ total_drivers }} drivers</p>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <a href="/admin/finance" class="inline-flex items-center text-sm font-bold text-gray-500 hover:text-ziggo transition">
+            <i class="fas fa-arrow-left mr-2"></i> Back to overview
+        </a>
+        <div class="flex items-center gap-2">
+            {% if q %}
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-ziggo border border-blue-100">
+                <i class="fas fa-filter text-[10px]"></i> Summary for "{{ q }}" ({{ total_drivers|num }} drivers)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-gray-50 text-gray-600 border border-gray-200">
+                <i class="fas fa-users text-[10px] text-ziggo"></i> {{ total_drivers|num }} Registered Drivers
+            </span>
+            {% endif %}
         </div>
+    </div>
+
+    <!-- Summary Stat Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+        <!-- 1. Total Earnings -->
+        <div class="zi-stat group hover:border-blue-200 transition-all">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[10px] uppercase font-black text-gray-400 tracking-wider">Total Earnings</p>
+                    <p class="text-xl lg:text-2xl font-black text-ziggo mt-1 tracking-tight">
+                        Rs.{{ "{:,.0f}".format(summary.total_earnings if summary else 0) }}
+                    </p>
+                    <div class="mt-2 flex items-center gap-1.5 flex-wrap">
+                        <span class="zi-chip bg-blue-50 text-ziggo border border-blue-100/60 font-bold">
+                            <i class="fas fa-route text-[9px] mr-0.5"></i> {{ (summary.total_rides if summary else 0)|num }} rides
+                        </span>
+                    </div>
+                </div>
+                <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/50 shrink-0" style="margin-bottom:0">
+                    <i class="fas fa-wallet"></i>
+                </div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400">
+                <span>Completed jobs</span>
+                <span class="font-bold text-gray-700 font-mono">{{ ((summary.total_rides or 0) + (summary.total_food or 0) + (summary.total_market or 0) if summary else 0)|num }}</span>
+            </div>
+        </div>
+
+        <!-- 2. Settlement Owed -->
+        <div class="zi-stat group hover:border-amber-200 transition-all">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[10px] uppercase font-black text-gray-400 tracking-wider">Settlement Owed</p>
+                    <p class="text-xl lg:text-2xl font-black {% if summary and summary.settlement_amount > 0 %}text-amber-600{% else %}text-gray-400{% endif %} mt-1 tracking-tight">
+                        Rs.{{ "{:,.0f}".format(summary.settlement_amount if summary else 0) }}
+                    </p>
+                    <div class="mt-2 flex items-center gap-1.5 flex-wrap">
+                        <span class="zi-chip bg-amber-50 text-amber-700 border border-amber-100/60 font-bold">
+                            <i class="fas fa-user-clock text-[9px] mr-0.5"></i> {{ (summary.owing_drivers_count if summary else 0)|num }} owing
+                        </span>
+                    </div>
+                </div>
+                <div class="stat-icon text-amber-600 border-amber-100 bg-amber-50/50 shrink-0" style="margin-bottom:0">
+                    <i class="fas fa-hand-holding-dollar"></i>
+                </div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400">
+                <span>Driver to Admin</span>
+                <span class="font-bold text-amber-600">Commission</span>
+            </div>
+        </div>
+
+        <!-- 3. This Month -->
+        <div class="zi-stat group hover:border-indigo-200 transition-all">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[10px] uppercase font-black text-gray-400 tracking-wider">This Month</p>
+                    <p class="text-xl lg:text-2xl font-black text-slate-800 mt-1 tracking-tight">
+                        Rs.{{ "{:,.0f}".format(summary.this_month if summary else 0) }}
+                    </p>
+                    <div class="mt-2 flex items-center gap-1.5 flex-wrap">
+                        <span class="zi-chip bg-indigo-50 text-indigo-700 border border-indigo-100/60 font-bold">
+                            <i class="fas fa-calendar-alt text-[9px] mr-0.5"></i> Month-to-date
+                        </span>
+                    </div>
+                </div>
+                <div class="stat-icon text-indigo-600 border-indigo-100 bg-indigo-50/50 shrink-0" style="margin-bottom:0">
+                    <i class="fas fa-calendar-check"></i>
+                </div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400">
+                <span>Payout period</span>
+                <span class="font-bold text-gray-700">Current Month</span>
+            </div>
+        </div>
+
+        <!-- 4. This Week -->
+        <div class="zi-stat group hover:border-emerald-200 transition-all">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[10px] uppercase font-black text-gray-400 tracking-wider">This Week</p>
+                    <p class="text-xl lg:text-2xl font-black text-slate-800 mt-1 tracking-tight">
+                        Rs.{{ "{:,.0f}".format(summary.this_week if summary else 0) }}
+                    </p>
+                    <div class="mt-2 flex items-center gap-1.5 flex-wrap">
+                        <span class="zi-chip bg-emerald-50 text-emerald-700 border border-emerald-100/60 font-bold">
+                            <i class="fas fa-chart-line text-[9px] mr-0.5"></i> Week-to-date
+                        </span>
+                    </div>
+                </div>
+                <div class="stat-icon text-emerald-600 border-emerald-100 bg-emerald-50/50 shrink-0" style="margin-bottom:0">
+                    <i class="fas fa-calendar-week"></i>
+                </div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400">
+                <span>Last 7 days</span>
+                <span class="font-bold text-emerald-600">Earnings</span>
+            </div>
+        </div>
+
+        <!-- 5. Today -->
+        <div class="zi-stat group hover:border-purple-200 transition-all">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[10px] uppercase font-black text-gray-400 tracking-wider">Today</p>
+                    <p class="text-xl lg:text-2xl font-black text-slate-800 mt-1 tracking-tight">
+                        Rs.{{ "{:,.0f}".format(summary.today if summary else 0) }}
+                    </p>
+                    <div class="mt-2 flex items-center gap-1.5 flex-wrap">
+                        <span class="zi-chip bg-emerald-50 text-emerald-700 border border-emerald-100/60 font-bold">
+                            <i class="fas fa-circle text-[6px] mr-0.5 text-emerald-500 animate-pulse"></i> {{ (summary.online_drivers_count if summary else 0)|num }} online
+                        </span>
+                    </div>
+                </div>
+                <div class="stat-icon text-purple-600 border-purple-100 bg-purple-50/50 shrink-0" style="margin-bottom:0">
+                    <i class="fas fa-bolt"></i>
+                </div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400">
+                <span>Active fleet</span>
+                <span class="font-bold text-purple-600">Today</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+
+        <!-- Header + Search + Export -->
+        <div class="p-6 border-b border-gray-100">
+            <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <h3 class="font-black text-ziggo">Driver earnings &amp; payouts</h3>
+                    <p class="text-xs text-gray-400 mt-1">Sum of driver_earnings on completed rides + 80% of delivery fees on food/market.</p>
+                </div>
+                <div class="flex items-center gap-3 shrink-0">
+                    <p class="text-sm font-bold text-gray-500">{{ total_drivers|num }} drivers</p>
+                    <!-- Export button -->
+                    <a href="/admin/finance/drivers/export/excel?sort={{ sort }}&q={{ q|urlencode }}"
+                       class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-black transition shadow-sm"
+                       title="Download as Excel">
+                        <i class="fas fa-file-excel"></i> Export Excel
+                    </a>
+                </div>
+            </div>
+
+            <!-- Search bar -->
+            <form method="get" action="/admin/finance/drivers" class="mt-4 flex gap-2 items-center" id="search-form">
+                <input type="hidden" name="sort" value="{{ sort }}">
+                <div class="flex items-center flex-1 max-w-md rounded-xl border border-gray-200 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-ziggo/30 focus-within:border-ziggo transition">
+                    <span class="pl-3 text-gray-400 text-sm shrink-0">
+                        <i class="fas fa-search"></i>
+                    </span>
+                    <input
+                        id="search-input"
+                        type="text"
+                        name="q"
+                        value="{{ q }}"
+                        placeholder="Search by driver name, ID or mobile…"
+                        autocomplete="off"
+                        class="flex-1 px-3 py-2 text-sm bg-transparent border-none outline-none"
+                    >
+                </div>
+                <button type="submit"
+                        class="px-4 py-2 rounded-xl bg-ziggo text-white text-xs font-black hover:bg-ziggo/90 transition shadow-sm">
+                    Search
+                </button>
+                {% if q %}
+                <a href="/admin/finance/drivers?sort={{ sort }}"
+                   class="px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-500 hover:bg-gray-50 transition">
+                    <i class="fas fa-times mr-1"></i>Clear
+                </a>
+                {% endif %}
+            </form>
+
+            {% if q %}
+            <p class="mt-2 text-xs text-gray-500">
+                Showing results for <span class="font-bold text-ziggo">"{{ q }}"</span>
+                — {{ total_drivers|num }} match{{ 'es' if total_drivers != 1 else '' }} found
+            </p>
+            {% endif %}
+        </div>
+
+        <!-- Table -->
         <div class="overflow-x-auto">
         <table class="w-full text-sm">
             <thead class="bg-gray-50 text-xs font-black uppercase text-gray-500 tracking-wider">
                 <tr>
-                    <th class="px-4 py-3 text-left">Driver</th>
+                    <th class="px-4 py-3 text-left">
+                        <a href="/admin/finance/drivers?sort=latest_ride&q={{ q|urlencode }}" class="hover:text-ziggo inline-flex items-center gap-1 {% if sort == 'latest_ride' %}text-ziggo font-black{% endif %}" title="Sort by latest ride">
+                            Driver {% if sort == 'latest_ride' %}<i class="fas fa-sort-down text-xs"></i>{% endif %}
+                        </a>
+                    </th>
                     <th class="px-4 py-3 text-left">Vehicle</th>
                     <th class="px-4 py-3 text-left">Status</th>
-                    <th class="px-4 py-3 text-right">Total earnings</th>
+                    <th class="px-4 py-3 text-right">
+                        <a href="/admin/finance/drivers?sort=earnings&q={{ q|urlencode }}" class="hover:text-ziggo inline-flex items-center gap-1 {% if sort == 'earnings' %}text-ziggo font-black{% endif %}" title="Sort by total earnings">
+                            Total earnings {% if sort == 'earnings' %}<i class="fas fa-sort-down text-xs"></i>{% endif %}
+                        </a>
+                    </th>
                     <th class="px-4 py-3 text-right">Settlement Owed</th>
                     <th class="px-4 py-3 text-right">This month</th>
                     <th class="px-4 py-3 text-right">This week</th>
@@ -37,6 +232,10 @@
                     <td class="px-4 py-3">
                         <p class="font-black text-ziggo">{{ r.name or '—' }}</p>
                         <p class="text-xs text-gray-400">{{ r.phone or '—' }}</p>
+                        <p class="text-[10px] text-gray-300 font-mono">#{{ r.driver_id }}</p>
+                        {% if r.latest_ride_at %}
+                        <p class="text-[10px] text-gray-400 font-medium mt-0.5"><i class="far fa-clock text-[9px] mr-1"></i>Last trip: {{ r.latest_ride_at|colombo_dt("%d %b %Y, %I:%M %p") }}</p>
+                        {% endif %}
                     </td>
                     <td class="px-4 py-3 capitalize">{{ r.vehicle_type or '—' }}</td>
                     <td class="px-4 py-3">
@@ -52,13 +251,23 @@
                     <td class="px-4 py-3 text-right">Rs.{{ "{:,.0f}".format(r.this_month) }}</td>
                     <td class="px-4 py-3 text-right">Rs.{{ "{:,.0f}".format(r.this_week) }}</td>
                     <td class="px-4 py-3 text-right">Rs.{{ "{:,.0f}".format(r.today) }}</td>
-                    <td class="px-4 py-3 text-right">{{ r.rides }}</td>
+                    <td class="px-4 py-3 text-right">{{ r.rides|num }}</td>
                     <td class="px-4 py-3 text-right">{{ r.food_deliveries }}</td>
                     <td class="px-4 py-3 text-right">{{ r.market_deliveries }}</td>
                 </tr>
                 {% endfor %}
                 {% if not rows %}
-                <tr><td colspan="11" class="p-10 text-center text-gray-400 text-sm font-bold">No drivers yet.</td></tr>
+                <tr>
+                    <td colspan="11" class="p-10 text-center text-gray-400 text-sm font-bold">
+                        {% if q %}
+                        <i class="fas fa-search text-2xl mb-3 block opacity-30"></i>
+                        No drivers found matching <span class="text-ziggo">"{{ q }}"</span>.
+                        <br><a href="/admin/finance/drivers?sort={{ sort }}" class="text-ziggo underline mt-2 inline-block">Clear search</a>
+                        {% else %}
+                        No drivers yet.
+                        {% endif %}
+                    </td>
+                </tr>
                 {% endif %}
             </tbody>
         </table>
@@ -68,13 +277,13 @@
         {% if total_pages > 1 %}
         <div class="px-6 py-4 border-t border-gray-100 flex items-center justify-between bg-gray-50/50">
             <p class="text-sm text-gray-500">
-                Showing <span class="font-bold text-ziggo">{{ start_idx }}</span> to 
-                <span class="font-bold text-ziggo">{{ end_idx }}</span> of 
-                <span class="font-bold text-ziggo">{{ total_drivers }}</span> drivers
+                Showing <span class="font-bold text-ziggo">{{ start_idx }}</span> to
+                <span class="font-bold text-ziggo">{{ end_idx }}</span> of
+                <span class="font-bold text-ziggo">{{ total_drivers|num }}</span> drivers
             </p>
             <div class="flex items-center gap-1.5">
                 {% if page > 1 %}
-                    <a href="/admin/finance/drivers?page={{ page - 1 }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
+                    <a href="/admin/finance/drivers?page={{ page - 1 }}&sort={{ sort }}&q={{ q|urlencode }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
                 {% else %}
                     <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Previous</span>
                 {% endif %}
@@ -83,12 +292,12 @@
                     {% if p == page %}
                         <span class="px-3 py-1.5 rounded-lg bg-ziggo text-white text-xs font-black">{{ p }}</span>
                     {% else %}
-                        <a href="/admin/finance/drivers?page={{ p }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
+                        <a href="/admin/finance/drivers?page={{ p }}&sort={{ sort }}&q={{ q|urlencode }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
                     {% endif %}
                 {% endfor %}
 
                 {% if page < total_pages %}
-                    <a href="/admin/finance/drivers?page={{ page + 1 }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
+                    <a href="/admin/finance/drivers?page={{ page + 1 }}&sort={{ sort }}&q={{ q|urlencode }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
                 {% else %}
                     <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Next</span>
                 {% endif %}
@@ -97,4 +306,19 @@
         {% endif %}
     </div>
 </div>
+
+<script>
+// Live search with debounce
+(function () {
+    const input = document.getElementById('search-input');
+    if (!input) return;
+    let timer;
+    input.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+            document.getElementById('search-form').submit();
+        }, 500);
+    });
+})();
+</script>
 {% endblock %}

@@ -581,6 +581,24 @@
     var vehicleOverlays = new Map(); // bookingId -> VehicleTopOverlay
     var currentTrackedBookingId = null;
     var currentTrackedBooking = null;
+    var currentTrackedWasActive = false;
+    var renderedOverviewIdsKey = '';
+    var hadOverviewContent = false;
+
+    function getActiveIdsKey(list) {
+        if (!list || list.length === 0) return '';
+        return list.map(function(b) { return b.id; }).sort(function(a, b) { return a - b; }).join(',');
+    }
+
+    function resetMapToDefaultOverview() {
+        clearTrackedRideMarkers();
+        renderedOverviewIdsKey = '';
+        hadOverviewContent = false;
+        if (map) {
+            map.setCenter({lat: 6.9271, lng: 79.8612});
+            map.setZoom(12);
+        }
+    }
 
     // Injected Data from Backend
     var rawActiveBookings = [];
@@ -669,10 +687,15 @@
             var tracked = rawActiveBookings.find(function(b) { return b.id === currentTrackedBookingId; }) ||
                           (data.recent_bookings || []).find(function(b) { return b.id === currentTrackedBookingId; });
             if (tracked) {
+                var normSt = String(tracked.status || '').toLowerCase();
+                if (currentTrackedWasActive && (normSt === 'completed' || normSt === 'cancelled')) {
+                    // Tracked active ride finished: clear its card/markers and return to overview or remaining active rides.
+                    resetRideTracking();
+                    return;
+                }
                 currentTrackedBooking = tracked;
                 updateTrackedRideCard(tracked);
                 setTrackedGps(tracked);
-                var normSt = String(tracked.status || '').toLowerCase();
                 if (normSt !== 'completed' && normSt !== 'cancelled' && tracked.driver_lat && tracked.driver_lng) {
                     if (!isDefaultPlaceholderCoord(tracked.driver_lat, tracked.driver_lng)) {
                         if (vehicleOverlays.has(tracked.id)) {
@@ -691,17 +714,22 @@
                         }
                     }
                 }
+            } else if (currentTrackedWasActive) {
+                resetRideTracking();
+                return;
             }
         } else {
+            var nextOverviewKey = getActiveIdsKey(rawActiveBookings);
             if (rawActiveBookings.length > 0) {
-                if (activeMarkers.length === 0) {
+                if (nextOverviewKey !== renderedOverviewIdsKey) {
+                    // Active ride set changed (started or ended): redraw markers/routes and auto-fit all active locations.
                     renderAllActiveBookings();
                 } else {
                     syncMapActiveVehicles(rawActiveBookings);
                 }
-            } else {
-                clearTrackedRideMarkers();
-                clearActiveRoutes();
+            } else if (hadOverviewContent || activeMarkers.length > 0 || vehicleOverlays.size > 0 || activeRoutePolylines.length > 0) {
+                // Last active ride ended: clear overlays and return camera to the default overview.
+                resetMapToDefaultOverview();
             }
         }
     }
@@ -1249,8 +1277,7 @@
         var savedTrackId = sessionStorage.getItem('zi_tracked_booking_id');
         if (savedTrackId) {
             var trackIdNum = parseInt(savedTrackId, 10);
-            var found = rawActiveBookings.find(function(item) { return item.id === trackIdNum; }) ||
-                        rawTableBookings.find(function(item) { return item.id === trackIdNum; });
+            var found = rawActiveBookings.find(function(item) { return item.id === trackIdNum; });
             if (found) {
                 trackBooking(found);
             } else if (rawActiveBookings.length > 0) {
@@ -1258,14 +1285,12 @@
                 renderAllActiveBookings();
             } else {
                 sessionStorage.removeItem('zi_tracked_booking_id');
-                map.setCenter({lat: 6.9271, lng: 79.8612});
-                map.setZoom(12);
+                resetMapToDefaultOverview();
             }
         } else if (rawActiveBookings.length > 0) {
             renderAllActiveBookings();
         } else {
-            map.setCenter({lat: 6.9271, lng: 79.8612});
-            map.setZoom(12);
+            resetMapToDefaultOverview();
         }
 
         // Connect to WebSocket for real-time live driver updates
@@ -1605,7 +1630,13 @@
     // Render all active bookings on initial load
     function renderAllActiveBookings() {
         clearTrackedRideMarkers();
-        if (rawActiveBookings.length === 0) return;
+        if (rawActiveBookings.length === 0) {
+            renderedOverviewIdsKey = '';
+            hadOverviewContent = false;
+            return;
+        }
+        renderedOverviewIdsKey = getActiveIdsKey(rawActiveBookings);
+        hadOverviewContent = true;
 
         var bounds = new google.maps.LatLngBounds();
         var count = 0;
@@ -1681,15 +1712,22 @@
     // Track a specific booking (from Active Rides sidebar or All Bookings table)
     function trackBooking(b) {
         if (!b || !map) return;
+        var normStatus = String(b.status || '').toLowerCase();
         currentTrackedBookingId = b.id;
         currentTrackedBooking = b;
+        currentTrackedWasActive = ['searching', 'accepted', 'arrived', 'started'].indexOf(normStatus) !== -1;
+        renderedOverviewIdsKey = '';
+        hadOverviewContent = false;
         try {
-            sessionStorage.setItem('zi_tracked_booking_id', String(b.id));
+            if (currentTrackedWasActive) {
+                sessionStorage.setItem('zi_tracked_booking_id', String(b.id));
+            } else {
+                sessionStorage.removeItem('zi_tracked_booking_id');
+            }
         } catch (_) {}
 
         clearTrackedRideMarkers();
 
-        var normStatus = String(b.status || '').toLowerCase();
         var pickupLoc = (b.pickup_lat != null && b.pickup_lng != null) ? { lat: b.pickup_lat, lng: b.pickup_lng } : null;
         var dropLoc = (b.drop_lat != null && b.drop_lng != null) ? { lat: b.drop_lat, lng: b.drop_lng } : null;
 
@@ -1870,6 +1908,7 @@
     function resetRideTracking() {
         currentTrackedBookingId = null;
         currentTrackedBooking = null;
+        currentTrackedWasActive = false;
         activeRoutePath = [];
         trackedGpsAt = null;
         trackedDriverId = null;
@@ -1887,10 +1926,7 @@
         if (rawActiveBookings.length > 0) {
             renderAllActiveBookings();
         } else {
-            clearTrackedRideMarkers();
-            clearActiveRoutes();
-            map.setCenter({lat: 6.9271, lng: 79.8612});
-            map.setZoom(12);
+            resetMapToDefaultOverview();
         }
     }
 

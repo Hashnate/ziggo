@@ -498,97 +498,101 @@ class _PortionSelectorBottomSheetState extends State<PortionSelectorBottomSheet>
     final priceHalf = widget.item['price_half'] as num?;
     final priceFull = widget.item['price'] as num;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2)),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            widget.item['name']?.toString() ?? '',
-            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
-          ),
-          if (widget.item['description'] != null && widget.item['description'].toString().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              widget.item['description'].toString(),
-              style: const TextStyle(color: AppColors.textTertiary, fontSize: 13),
-            ),
-          ],
-          const SizedBox(height: 20),
-          const Text(
-            'CHOOSE PORTION',
-            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11, color: AppColors.textSecondary, letterSpacing: 0.5),
-          ),
-          const SizedBox(height: 10),
-          _portionOption(
-            title: 'Half Portion',
-            price: priceHalf ?? (priceFull / 2),
-            value: 'half',
-          ),
-          const Divider(height: 1, color: AppColors.divider),
-          _portionOption(
-            title: 'Full Portion',
-            price: priceFull,
-            value: 'full',
-          ),
-          const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey[300]!),
-                  borderRadius: BorderRadius.circular(AppStyles.radiusSm),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.remove, size: 18),
-                      onPressed: _quantity > 1 ? () => setState(() => _quantity--) : null,
-                    ),
-                    Text(
-                      '$_quantity',
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.add, size: 18),
-                      onPressed: () => setState(() => _quantity++),
-                    ),
-                  ],
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2)),
                 ),
               ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  minimumSize: Size.zero,
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppStyles.radiusSm)),
+              const SizedBox(height: 16),
+              Text(
+                widget.item['name']?.toString() ?? '',
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+              ),
+              if (widget.item['description'] != null && widget.item['description'].toString().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  widget.item['description'].toString(),
+                  style: const TextStyle(color: AppColors.textTertiary, fontSize: 13),
                 ),
-                onPressed: () {
-                  widget.food.setActiveRestaurant(widget.restaurant);
-                  for (var i = 0; i < _quantity; i++) {
-                    widget.food.addToCart(widget.item, portion: _selectedPortion);
-                  }
-                  Navigator.pop(context);
-                },
-                child: Text(
-                  'Add to Cart  ·  ${formatRs(price * _quantity)}',
-                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
-                ),
+              ],
+              const SizedBox(height: 20),
+              const Text(
+                'CHOOSE PORTION',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11, color: AppColors.textSecondary, letterSpacing: 0.5),
+              ),
+              const SizedBox(height: 10),
+              _portionOption(
+                title: 'Half Portion',
+                price: priceHalf ?? (priceFull / 2),
+                value: 'half',
+              ),
+              const Divider(height: 1, color: AppColors.divider),
+              _portionOption(
+                title: 'Full Portion',
+                price: priceFull,
+                value: 'full',
+              ),
+              const SizedBox(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey[300]!),
+                      borderRadius: BorderRadius.circular(AppStyles.radiusSm),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.remove, size: 18),
+                          onPressed: _quantity > 1 ? () => setState(() => _quantity--) : null,
+                        ),
+                        Text(
+                          '$_quantity',
+                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.add, size: 18),
+                          onPressed: () => setState(() => _quantity++),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppStyles.radiusSm)),
+                    ),
+                    onPressed: () {
+                      widget.food.setActiveRestaurant(widget.restaurant);
+                      for (var i = 0; i < _quantity; i++) {
+                        widget.food.addToCart(widget.item, portion: _selectedPortion);
+                      }
+                      Navigator.pop(context);
+                    },
+                    child: Text(
+                      'Add to Cart  ·  ${formatRs(price * _quantity)}',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -639,6 +643,8 @@ void _showPortionSelector(BuildContext context, FoodProvider food, Map<String, d
   showModalBottomSheet(
     context: context,
     backgroundColor: Colors.white,
+    isScrollControlled: true,
+    useSafeArea: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),

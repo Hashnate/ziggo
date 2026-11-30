@@ -111,7 +111,8 @@
                             <i class="fas fa-phone absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-sm"></i>
                             <input type="tel" name="phone_number" id="phone_number"
                                    class="brand-field w-full pl-11 pr-4 py-4 rounded-2xl text-sm font-semibold"
-                                   required value="0700000000" maxlength="10" minlength="10" pattern="\d{10}">
+                                   placeholder="07XXXXXXXX" autocomplete="username"
+                                   required value="{{ phone_number or '' }}" maxlength="10" minlength="10" pattern="\d{10}">
                         </div>
                     </div>
 
@@ -121,7 +122,7 @@
                             <i class="fas fa-lock absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-sm"></i>
                             <input type="password" name="password" id="password"
                                    class="brand-field w-full pl-11 pr-11 py-4 rounded-2xl text-sm font-semibold"
-                                   placeholder="••••••••" required value="admin123">
+                                   placeholder="••••••••" autocomplete="current-password" required>
                             <button type="button" id="togglePw" tabindex="-1" aria-label="Show password"
                                     class="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-white hover:bg-white/10 transition">
                                 <i class="fas fa-eye text-sm"></i>
@@ -174,7 +175,7 @@
                 <p class="text-xs text-slate-300">Enter your registered Admin phone number to request an OTP code.</p>
                 <div>
                     <label for="reset_phone" class="block text-[10px] font-black tracking-[0.18em] text-slate-400 uppercase mb-2">Phone number</label>
-                    <input type="tel" id="reset_phone" class="brand-field w-full px-4 py-3 rounded-xl text-xs font-semibold" placeholder="0700000000" maxlength="10">
+                    <input type="tel" id="reset_phone" class="brand-field w-full px-4 py-3 rounded-xl text-xs font-semibold" placeholder="07XXXXXXXX" maxlength="10">
                 </div>
                 <button type="button" id="btnSendOTP" class="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition">
                     Send OTP
@@ -246,7 +247,7 @@
                     forgotStep2.classList.add('hidden');
                     forgotError.classList.add('hidden');
                     forgotSuccess.classList.add('hidden');
-                    resetPhoneInput.value = document.getElementById('phone_number').value || '0700000000';
+                    resetPhoneInput.value = document.getElementById('phone_number').value || '';
                     resetOtpInput.value = '';
                     resetPwInput.value = '';
                 });

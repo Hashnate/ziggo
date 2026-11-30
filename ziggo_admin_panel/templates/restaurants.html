@@ -122,8 +122,8 @@
                     <th class="px-6 py-3 text-right">Rating</th>
                     <th class="px-6 py-3 text-right">Delivery</th>
                     <th class="px-6 py-3">Hours</th>
-                    <th class="px-6 py-3">Status</th>
-                    <th class="px-6 py-3 text-right">Actions</th>
+                    <th class="px-6 py-3">Actions</th>
+                    <th class="px-6 py-3 text-center">Status</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -150,14 +150,8 @@
                     <td class="px-6 py-3 text-right text-sm font-normal">Rs.{{ "{:,.0f}".format(r.delivery_fee or 0) }}</td>
                     <td class="px-6 py-3 text-xs text-gray-500">{{ r.opening_time or '' }} - {{ r.closing_time or '' }}</td>
                     <td class="px-6 py-3">
-                        {% if r.is_active %}
-                            <span class="px-2 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700">Active</span>
-                        {% else %}
-                            <span class="px-2 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700">Pending approval</span>
-                        {% endif %}
-                    </td>
-                    <td class="px-6 py-3">
-                        <div class="flex items-center justify-end gap-2 whitespace-nowrap">
+                        <div class="flex items-center gap-2 whitespace-nowrap">
+                            <a href="/admin/restaurants/{{ r.id }}" class="px-3 py-1.5 rounded-lg bg-ziggo-soft text-ziggo text-xs font-bold inline-flex items-center gap-1.5 hover:bg-ziggo hover:text-white transition">Manage →</a>
                             {% if r.is_active %}
                                 <form method="post" action="/admin/restaurants/{{ r.id }}/suspend" onsubmit="return confirm('Suspend this restaurant? It will stop receiving orders.');" class="inline">
                                     <button class="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 text-xs font-bold hover:bg-red-600 hover:text-white transition">Suspend</button>
@@ -180,8 +174,14 @@
                                 </button>
                             </form>
                             {% endif %}
-                            <a href="/admin/restaurants/{{ r.id }}" class="px-3 py-1.5 rounded-lg bg-ziggo-soft text-ziggo text-xs font-bold inline-flex items-center gap-1.5 hover:bg-ziggo hover:text-white transition">Manage →</a>
                         </div>
+                    </td>
+                    <td class="px-6 py-3 text-center whitespace-nowrap">
+                        {% if r.is_active %}
+                            <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700">Active</span>
+                        {% else %}
+                            <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700">Pending approval</span>
+                        {% endif %}
                     </td>
                 </tr>
                 {% else %}
@@ -355,11 +355,5 @@
     function closeEditRestaurant() {
         document.getElementById('editRestaurantModal').style.display = 'none';
     }
-
-    window.addEventListener('click', function(e) {
-        if (e.target === document.getElementById('editRestaurantModal')) {
-            closeEditRestaurant();
-        }
-    });
 </script>
 {% endblock %}

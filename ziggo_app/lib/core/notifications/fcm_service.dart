@@ -91,11 +91,16 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final event = data['event'];
   unawaited(_bgLog('[fcm-bg] handler invoked event=$event booking_id=${data['booking_id']} platform=${Platform.operatingSystem}'));
 
+  final status = (data['status'] ?? '').toString().toLowerCase();
+  final isCancel = event == 'booking_cancelled' ||
+      status == 'cancelled' ||
+      status == 'canceled' ||
+      (event != null && event.toString().toLowerCase().contains('cancel'));
+
   if (event == 'ride_taken' ||
       event == 'order_taken' ||
       event == 'market_order_taken' ||
-      event == 'booking_cancelled' ||
-      (event == 'booking_update' && data['status'] == 'cancelled')) {
+      isCancel) {
     try {
       await _stopAlarmAudio();
     } catch (_) {}
@@ -797,7 +802,13 @@ class FcmService {
     // is handled by the system, not this foreground handler).
     if (isRideRequest) return;
 
-    if (event == 'booking_cancelled' || (event == 'booking_update' && message.data['status'] == 'cancelled')) {
+    final status = (message.data['status'] ?? '').toString().toLowerCase();
+    final isCancelled = status == 'cancelled' ||
+        status == 'canceled' ||
+        event == 'booking_cancelled' ||
+        (event != null && event.toLowerCase().contains('cancel'));
+
+    if (isCancelled || (event == 'booking_update' && status == 'cancelled')) {
       await cancelRideAlert();
     }
 
@@ -813,11 +824,14 @@ class FcmService {
     // Emit event so providers can listen to push notifications and refresh state
     _foregroundEventsController.add(message.data);
 
-    final isFoodOrMarket = message.data['is_food'] == 'true' ||
-        message.data['is_market'] == 'true' ||
-        event == 'food_order_update' ||
-        event == 'order_update' ||
-        event == 'market_order_update';
+    // Cancel alerts should play the standard single notification sound rather than
+    // repeating the 3-chime food alert.
+    final isFoodOrMarket = (message.data['is_food'] == 'true' ||
+            message.data['is_market'] == 'true' ||
+            event == 'food_order_update' ||
+            event == 'order_update' ||
+            event == 'market_order_update') &&
+        !isCancelled;
 
     String channelId;
     String channelName;

@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import os
+import re
 import urllib.parse
 from decimal import Decimal, InvalidOperation
 
@@ -107,6 +108,13 @@ def format_colombo_dt(dt: datetime | None, fmt: str = "%Y-%m-%d %H:%M") -> str:
     return str(dt)
 
 
+def colombo_today_utc_bounds() -> tuple[datetime, datetime]:
+    """Return (start_utc, end_utc) for the current calendar day in Asia/Colombo."""
+    today_lk_date = datetime.now(COLOMBO_TZ).date()
+    start_utc = datetime.combine(today_lk_date, datetime.min.time(), tzinfo=COLOMBO_TZ).astimezone(timezone.utc)
+    return start_utc, start_utc + timedelta(days=1)
+
+
 def format_number(value, decimals: Optional[int] = None):
     """Comma every three digits: 200000 -> "200,000". Without `decimals` a number keeps
     the decimals it has (Decimal("1500.00") -> "1,500.00", 3 -> "3"). None counts as 0;
@@ -142,8 +150,9 @@ BRANDING_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "branding")
 RESTAURANT_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "restaurants")
 PRODUCT_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "items")
 JOB_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "jobs")
+MENU_ITEM_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "menu_items")
 
-for _d in (UPLOAD_DIR, CATEGORY_UPLOAD_DIR, VEHICLE_UPLOAD_DIR, BRANDING_UPLOAD_DIR, RESTAURANT_UPLOAD_DIR, PRODUCT_UPLOAD_DIR, JOB_UPLOAD_DIR):
+for _d in (UPLOAD_DIR, CATEGORY_UPLOAD_DIR, VEHICLE_UPLOAD_DIR, BRANDING_UPLOAD_DIR, RESTAURANT_UPLOAD_DIR, PRODUCT_UPLOAD_DIR, JOB_UPLOAD_DIR, MENU_ITEM_UPLOAD_DIR):
     try:
         os.makedirs(_d, exist_ok=True)
     except OSError:
@@ -192,6 +201,27 @@ async def _save_restaurant_image(photo: UploadFile | None) -> str | None:
     with open(fpath, "wb") as f:
         f.write(data)
     return f"/static/uploads/restaurants/{fname}"
+
+
+async def _save_menu_item_image(photo: UploadFile | None) -> str | None:
+    if photo is None or not photo.filename:
+        return None
+    ext = os.path.splitext(photo.filename)[1].lower()
+    if ext not in ALLOWED_PHOTO_EXTS:
+        raise HTTPException(status_code=400, detail="Image must be JPG, PNG, WEBP, or AVIF")
+    data = await photo.read()
+    if len(data) == 0:
+        return None
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail="Image must be under 5 MB")
+    from app.utils.image import process_image_upload
+    data = process_image_upload(data, is_profile=False)
+    import secrets
+    fname = f"{secrets.token_hex(8)}{ext}"
+    fpath = os.path.join(MENU_ITEM_UPLOAD_DIR, fname)
+    with open(fpath, "wb") as f:
+        f.write(data)
+    return f"/static/uploads/menu_items/{fname}"
 
 
 async def _save_product_image(photo: UploadFile | None) -> str | None:
@@ -449,7 +479,7 @@ async def admin_login_post(
         minutes_left = max(1, int((_LOCKOUT_DURATION_SECONDS - (now - last_attempt)) // 60) + 1)
         return templates.TemplateResponse(
             request, "login.html",
-            {"request": request, "error": f"Account locked due to too many failed attempts. Try again in {minutes_left} minute(s) or reset password below."},
+            {"request": request, "error": f"Account locked due to too many failed attempts. Try again in {minutes_left} minute(s) or reset password below.", "phone_number": phone_number},
             status_code=403,
         )
 
@@ -462,7 +492,7 @@ async def admin_login_post(
         _FAILED_LOGIN_ATTEMPTS[phone_number] = (attempts + 1, now)
         return templates.TemplateResponse(
             request, "login.html",
-            {"request": request, "error": "Invalid credentials"},
+            {"request": request, "error": "Invalid credentials", "phone_number": phone_number},
             status_code=401,
         )
     
@@ -813,12 +843,22 @@ async def admin_drivers(
         )
     ).one()
 
+    today_start_utc, today_end_utc = colombo_today_utc_bounds()
+    joined_today = (
+        await db.execute(
+            select(func.count(Driver.id))
+            .join(Driver.user)
+            .where(is_submitted_driver, User.created_at >= today_start_utc, User.created_at < today_end_utc)
+        )
+    ).scalar() or 0
+
     stats = {
         "total": total_all,
         "online": online,
         "online_pct": int(round((online / total_all * 100) if total_all else 0)),
         "pending": pending,
         "incomplete": incomplete,
+        "joined_today": joined_today,
         "avg_rating": avg_rating,
         "total_apps": total_apps,
         "unread_apps": unread_apps,
@@ -2161,7 +2201,6 @@ async def admin_riders(
     _: User = Depends(current_admin),
 ):
     from sqlalchemy import or_, and_
-    from datetime import date
     from app.api.v1.public import UserPreregistration
 
     limit = 50
@@ -2176,10 +2215,12 @@ async def admin_riders(
     ).scalar() or 0
     inactive_riders = total_riders - active_riders
 
-    today = date.today()
+    today_start_utc, today_end_utc = colombo_today_utc_bounds()
     joined_today = (
         await db.execute(
-            select(func.count(Customer.id)).join(Customer.user).where(func.date(User.created_at) == today)
+            select(func.count(Customer.id))
+            .join(Customer.user)
+            .where(User.created_at >= today_start_utc, User.created_at < today_end_utc)
         )
     ).scalar() or 0
     
@@ -2678,7 +2719,7 @@ async def admin_bookings(
             "stat_revenue": stat_revenue,
             "stat_rated": stat_rated,
             "stat_avg_rating": float(stat_avg_rating or 0),
-            "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+            "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
         },
     )
 
@@ -2766,7 +2807,7 @@ async def admin_bookings_feed(
             "customer_feedback": b.customer_feedback or "",
             "promo_code": b.promo_code or "",
             "lady_driver_requested": bool(b.lady_driver_requested),
-            "booked_at": b.booked_at.strftime("%Y-%m-%d %H:%M") if b.booked_at else "",
+            "booked_at": format_colombo_dt(b.booked_at, "%Y-%m-%d %H:%M") if b.booked_at else "",
         }
 
     return {
@@ -4205,10 +4246,10 @@ async def admin_settings_save(
     peak_end_hour_6: str = Form("23:00"),
     peak_extra_amount_6: float = Form(50.00),
     # App Version Management
-    app_min_version_android: str = Form("1.0.0"),
-    app_latest_version_android: str = Form("1.0.15"),
-    app_min_version_ios: str = Form("1.0.0"),
-    app_latest_version_ios: str = Form("1.0.15"),
+    app_min_version_android: str = Form(""),
+    app_latest_version_android: str = Form(""),
+    app_min_version_ios: str = Form(""),
+    app_latest_version_ios: str = Form(""),
     app_update_title: str = Form("Update Available"),
     app_update_message: str = Form("A new version of Ziggo is ready with improvements and bug fixes."),
     app_force_update_message: str = Form("This version of Ziggo is no longer supported. Please update to continue using Ziggo."),
@@ -4221,6 +4262,58 @@ async def admin_settings_save(
     admin: User = Depends(require_superadmin),
 ):
     from decimal import Decimal
+    from app.services.app_version_service import (
+        parse_admin_version_input,
+        validate_store_url,
+    )
+
+    safe_tab = re.sub(r"[^a-zA-Z0-9_-]", "", active_tab or "") or "pricing"
+    form_data = await request.form()
+
+    def _submitted_str(field_name: str, fallback: str) -> tuple[bool, str]:
+        if field_name in form_data:
+            raw_val = form_data.get(field_name)
+            return True, raw_val if isinstance(raw_val, str) else ""
+        return False, fallback
+
+    version_specs = (
+        ("app_min_version_android", app_min_version_android, "Android Minimum Supported Version"),
+        ("app_latest_version_android", app_latest_version_android, "Android Latest Released Version"),
+        ("app_min_version_ios", app_min_version_ios, "iOS Minimum Supported Version"),
+        ("app_latest_version_ios", app_latest_version_ios, "iOS Latest Released Version"),
+    )
+    parsed_versions: dict[str, str] = {}
+    try:
+        for field_name, param_val, label in version_specs:
+            present, raw_val = _submitted_str(field_name, param_val)
+            if present:
+                parsed_versions[field_name] = parse_admin_version_input(raw_val, label)
+
+        play_present, raw_play_url = _submitted_str("app_play_store_url", app_play_store_url)
+        clean_play_url = (
+            validate_store_url(
+                raw_play_url,
+                "https://play.google.com/store/apps/details?id=lk.ziggo.app",
+                "Google Play Store URL",
+            )
+            if play_present
+            else None
+        )
+        app_present, raw_app_url = _submitted_str("app_app_store_url", app_app_store_url)
+        clean_app_url = (
+            validate_store_url(
+                raw_app_url,
+                "https://apps.apple.com/app/ziggo-app/id6778739956",
+                "Apple App Store URL",
+            )
+            if app_present
+            else None
+        )
+    except ValueError as exc:
+        return RedirectResponse(
+            url=f"/admin/settings?tab={safe_tab}&error={urllib.parse.quote(str(exc))}",
+            status_code=303,
+        )
 
     s = await _get_or_create_settings(db)
     s.site_name = site_name.strip() or "Ziggo"
@@ -4228,19 +4321,16 @@ async def admin_settings_save(
     
     cleaned_phone = contact_phone.strip()
     if cleaned_phone:
-        import re
         if not re.match(r"^\d{10}$", cleaned_phone):
-            import urllib.parse
             err_msg = "Contact phone must be a 10-digit login phone number (e.g. 0773095788)"
-            return RedirectResponse(url=f"/admin/settings?tab={active_tab}&error={urllib.parse.quote(err_msg)}", status_code=303)
+            return RedirectResponse(url=f"/admin/settings?tab={safe_tab}&error={urllib.parse.quote(err_msg)}", status_code=303)
         
         # Check if another user already has this phone number
         q_dup = await db.execute(select(User).where(User.phone_number == cleaned_phone, User.id != admin.id))
         dup_user = q_dup.scalars().first()
         if dup_user:
-            import urllib.parse
             err_msg = f"Phone number {cleaned_phone} is already registered under another account (role: {dup_user.role.value}). Please use a different phone number."
-            return RedirectResponse(url=f"/admin/settings?tab={active_tab}&error={urllib.parse.quote(err_msg)}", status_code=303)
+            return RedirectResponse(url=f"/admin/settings?tab={safe_tab}&error={urllib.parse.quote(err_msg)}", status_code=303)
         
         # Update admin's login phone number
         admin.phone_number = cleaned_phone
@@ -4281,23 +4371,21 @@ async def admin_settings_save(
     s.multi_stop_excess_per_minute = Decimal(str(multi_stop_excess_per_minute))
     s.multi_stop_fee_per_stop = Decimal(str(multi_stop_fee_per_stop))
 
-    # Mobile App Version & Force Update
-    s.app_min_version_android = app_min_version_android.strip() or "1.0.0"
-    s.app_latest_version_android = app_latest_version_android.strip() or "1.0.15"
-    s.app_min_version_ios = app_min_version_ios.strip() or "1.0.0"
-    s.app_latest_version_ios = app_latest_version_ios.strip() or "1.0.15"
+    # Mobile App Version & Force Update (empty or 0 disables that prompt)
+    for field_name, parsed_val in parsed_versions.items():
+        setattr(s, field_name, parsed_val)
     s.app_update_title = app_update_title.strip() or "Update Available"
     s.app_update_message = app_update_message.strip() or "A new version of Ziggo is ready with improvements and bug fixes."
     s.app_force_update_message = app_force_update_message.strip() or "This version of Ziggo is no longer supported. Please update to continue using Ziggo."
-    s.app_play_store_url = app_play_store_url.strip() or "https://play.google.com/store/apps/details?id=lk.ziggo.app"
-    s.app_app_store_url = app_app_store_url.strip() or "https://apps.apple.com/app/ziggo-app/id6778739956"
+    if clean_play_url is not None:
+        s.app_play_store_url = clean_play_url
+    if clean_app_url is not None:
+        s.app_app_store_url = clean_app_url
 
     # Peak Hours saving
     from app.models import PeakHourSetting
     peaks_q = await db.execute(select(PeakHourSetting).order_by(PeakHourSetting.display_order.asc(), PeakHourSetting.id.desc()))
     peaks = peaks_q.scalars().all()
-    
-    form_data = await request.form()
     
     peak_changed = False
     for pk in peaks:
@@ -4309,7 +4397,6 @@ async def admin_settings_save(
         if sh is None and eh is None and amt is None:
             continue
             
-        import re
         time_pat = re.compile(r"^\d{2}:\d{2}$")
         
         clean_sh = sh.strip() if isinstance(sh, str) else ""
@@ -4420,7 +4507,7 @@ async def admin_settings_save(
         s.favicon_url = new_favicon
 
     await db.commit()
-    return RedirectResponse(url=f"/admin/settings?tab={active_tab}&saved=1", status_code=303)
+    return RedirectResponse(url=f"/admin/settings?tab={safe_tab}&saved=1", status_code=303)
 
 
 @router.post("/settings/peak-hours/{id}/toggle")
@@ -5478,6 +5565,11 @@ async def admin_restaurants(
             "opening_time": r.opening_time,
             "closing_time": r.closing_time,
             "eta_minutes": r.eta_minutes,
+            "pickup_fee": r.pickup_fee,
+            "per_km_rate": r.per_km_rate,
+            "boost": r.boost,
+            "commission_percentage": r.commission_percentage,
+            "max_settle_amount": r.max_settle_amount,
             "is_active": r.is_active,
             "owner_id": r.owner_id,
             "owner_phone": owner_info_by_id.get(r.owner_id or 0, {}).get("phone"),
@@ -5778,6 +5870,7 @@ async def admin_restaurant_new_submit(
         "per_km_rate": per_km_rate,
         "boost": boost,
         "commission_percentage": commission_percentage,
+        "max_settle_amount": max_settle_amount,
     }
 
     phone = owner_phone.strip()
@@ -6054,6 +6147,7 @@ async def admin_restaurant_add_item(
     description: str = Form(""),
     price: float = Form(...),
     category_id: int = Form(...),
+    image: UploadFile | None = File(None),
     image_url: str = Form(""),
     is_veg: str = Form(""),
     prep_time_min: int = Form(15),
@@ -6066,6 +6160,9 @@ async def admin_restaurant_add_item(
     from decimal import Decimal
     from app.models import MenuItem
 
+    saved_image = await _save_menu_item_image(image)
+    final_image_url = saved_image or image_url.strip() or None
+
     db.add(
         MenuItem(
             restaurant_id=restaurant_id,
@@ -6073,7 +6170,7 @@ async def admin_restaurant_add_item(
             name=name.strip(),
             description=description.strip() or None,
             price=Decimal(str(price)),
-            image_url=image_url.strip() or None,
+            image_url=final_image_url,
             is_available=True,
             is_veg=bool(is_veg),
             prep_time_min=prep_time_min,
@@ -6127,7 +6224,9 @@ async def admin_restaurant_edit_item(
     description: str = Form(""),
     price: float = Form(...),
     category_id: int = Form(...),
+    image: UploadFile | None = File(None),
     image_url: str = Form(""),
+    clear_image: str = Form(""),
     is_veg: str = Form(""),
     prep_time_min: int = Form(15),
     has_portions: str = Form(""),
@@ -6140,11 +6239,17 @@ async def admin_restaurant_edit_item(
     from app.models import MenuItem
     item = (await db.execute(select(MenuItem).where(MenuItem.id == item_id, MenuItem.restaurant_id == restaurant_id))).scalars().first()
     if item:
+        saved_image = await _save_menu_item_image(image)
         item.name = name.strip()
         item.description = description.strip() or None
         item.price = Decimal(str(price))
         item.category_id = category_id
-        item.image_url = image_url.strip() or None
+        if bool(clear_image):
+            item.image_url = None
+        elif saved_image:
+            item.image_url = saved_image
+        elif image_url.strip():
+            item.image_url = image_url.strip()
         item.is_veg = bool(is_veg)
         item.prep_time_min = prep_time_min
         item.has_portions = bool(has_portions)
@@ -6164,9 +6269,15 @@ async def admin_restaurant_delete_item(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_superadmin_or_admin),
 ):
-    from app.models import MenuItem
+    from app.models import MenuItem, FoodOrderItem
+    from sqlalchemy import update
     item = (await db.execute(select(MenuItem).where(MenuItem.id == item_id, MenuItem.restaurant_id == restaurant_id))).scalars().first()
     if item:
+        await db.execute(
+            update(FoodOrderItem)
+            .where(FoodOrderItem.menu_item_id == item_id)
+            .values(menu_item_id=None)
+        )
         await db.delete(item)
         await db.commit()
     return RedirectResponse(url=f"/admin/restaurants/{restaurant_id}", status_code=303)
@@ -6241,7 +6352,7 @@ async def admin_market(
             "page_range": page_range,
             "search": search,
             "status": status,
-            "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+            "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
             "total_commission": total_commission,
             "total_payout": total_payout,
         },
@@ -6261,7 +6372,7 @@ async def admin_market_new_form(
             "active_page": "market",
             "error": None,
             "form": {},
-            "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+            "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
         },
     )
 
@@ -6359,7 +6470,7 @@ async def admin_market_new_submit(
                 "active_page": "market",
                 "error": "Owner phone must be exactly 10 digits.",
                 "form": form_echo,
-                "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+                "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
             },
         )
 
@@ -6388,7 +6499,7 @@ async def admin_market_new_submit(
                     "active_page": "market",
                     "error": f"User {phone} already owns a market vendor.",
                     "form": form_echo,
-                    "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+                    "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
                 },
             )
             
@@ -8402,19 +8513,25 @@ async def admin_complaints(
 
 
 # ---------- Live Tracking ----------
+async def _live_tracking_driver_totals(db: AsyncSession) -> tuple[int, int]:
+    """Return (total, online) counts for approved drivers."""
+    totals_q = await db.execute(
+        select(
+            func.count(Driver.id),
+            func.count(Driver.id).filter(Driver.is_online == True),  # noqa: E712
+        ).where(Driver.status == DriverStatus.APPROVED)
+    )
+    total, online = totals_q.one()
+    return (total or 0), (online or 0)
+
+
 @router.get("/live-tracking", response_class=HTMLResponse)
 async def admin_live_tracking(
     request: Request,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
-    totals_q = await db.execute(
-        select(
-            func.count(Driver.id),
-            func.count(Driver.id).filter(Driver.is_online == True),  # noqa: E712
-        )
-    )
-    total, online = totals_q.one()
+    total, online = await _live_tracking_driver_totals(db)
     return templates.TemplateResponse(
         request,
         "live_tracking.html",
@@ -8423,8 +8540,8 @@ async def admin_live_tracking(
             "active_page": "live-tracking",
             "total_drivers": total,
             "online_drivers": online,
-            "offline_drivers": (total or 0) - (online or 0),
-            "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+            "offline_drivers": total - online,
+            "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
         },
     )
 
@@ -8449,13 +8566,8 @@ async def admin_live_tracking_feed(
     )
     drivers = q.scalars().all()
 
-    totals_q = await db.execute(
-        select(
-            func.count(Driver.id),
-            func.count(Driver.id).filter(Driver.is_online == True),  # noqa: E712
-        )
-    )
-    total, online = totals_q.one()
+    total = len(drivers)
+    online = sum(1 for d in drivers if d.is_online)
 
     active_q = await db.execute(
         select(func.count(Booking.id)).where(
@@ -8483,9 +8595,9 @@ async def admin_live_tracking_feed(
             for d in drivers
         ],
         "totals": {
-            "online": online or 0,
-            "offline": (total or 0) - (online or 0),
-            "total": total or 0,
+            "online": online,
+            "offline": total - online,
+            "total": total,
             "active_bookings": active_bookings_count or 0,
         },
         "server_time": datetime.now(timezone.utc).isoformat(),
@@ -8508,7 +8620,7 @@ async def admin_customer_map(
         {
             "request": request,
             "active_page": "customer-map",
-            "google_maps_api_key": settings.GOOGLE_MAPS_API_KEY or "",
+            "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
             "score_days": customer_map_service.SCORE_DAYS,
             "is_superadmin": is_superadmin,
             "reveals": await customer_map_service.recent_reveals(db) if is_superadmin else [],
@@ -9456,11 +9568,24 @@ async def admin_withdrawals(
     page: int = 1,
     search: Optional[str] = None,
     q: Optional[str] = None,
+    filter: Optional[str] = "all",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
     search_term = (search or q or "").strip()
-    data = await fin.get_withdrawals_data(db, page=page, page_size=20, search=search_term)
+    filter_type = (filter or "all").strip().lower()
+    data = await fin.get_withdrawals_data(db, page=page, page_size=20, search=search_term, filter_type=filter_type)
+    page_range = data.get("page_range") or []
+    if len(page_range) > 7:
+        tot_p = data.get("total_pages", 1)
+        cur_p = data.get("page", 1)
+        sp = max(1, cur_p - 2)
+        ep = min(tot_p, cur_p + 2)
+        if cur_p <= 2:
+            ep = min(tot_p, 5)
+        if cur_p >= tot_p - 1:
+            sp = max(1, tot_p - 4)
+        page_range = list(range(sp, ep + 1))
     return templates.TemplateResponse(
         request, "withdrawals.html",
         {
@@ -9469,13 +9594,17 @@ async def admin_withdrawals(
             "total_pending": data["total_pending"],
             "rows": data["rows"],
             "history": data["history"],
+            "payouts_history": data.get("payouts_history", data["history"]),
+            "driver_paid_history": data.get("driver_paid_history", []),
             "total_pages": data["total_pages"],
             "start_idx": data["start_idx"],
             "end_idx": data["end_idx"],
             "total_drivers": data["total_drivers"],
             "page": data["page"],
-            "page_range": data["page_range"],
+            "page_range": page_range,
             "search": search_term,
+            "current_filter": filter_type,
+            "filter_counts": data.get("filter_counts", {"all": 0, "pending": 0, "settlement": 0}),
         },
     )
 
@@ -9509,6 +9638,7 @@ async def admin_withdrawals_export(
     end_date: Optional[str] = None,
     search: Optional[str] = None,
     driver_id: Optional[int] = None,
+    kind: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
@@ -9521,15 +9651,22 @@ async def admin_withdrawals_export(
     from sqlalchemy.orm import selectinload
     from app.models import DriverPayout, Driver, User
 
-    where_clauses = [
-        or_(
-            DriverPayout.kind.is_(None),
-            and_(
-                DriverPayout.kind != fin.WALLET_PAYMENT,
-                DriverPayout.kind != fin.COMMISSION_PAYMENT,
-            ),
-        )
-    ]
+    is_driver_paid = (kind or "").strip().lower() in ("driver_paid", "commission", "commission_payment")
+
+    if is_driver_paid:
+        where_clauses = [
+            DriverPayout.kind.in_([fin.COMMISSION_PAYMENT, fin.WALLET_PAYMENT])
+        ]
+    else:
+        where_clauses = [
+            or_(
+                DriverPayout.kind.is_(None),
+                and_(
+                    DriverPayout.kind != fin.WALLET_PAYMENT,
+                    DriverPayout.kind != fin.COMMISSION_PAYMENT,
+                ),
+            )
+        ]
 
     if driver_id:
         where_clauses.append(DriverPayout.driver_id == driver_id)
@@ -9574,10 +9711,13 @@ async def admin_withdrawals_export(
     payouts = q.scalars().all()
 
     now_colombo = datetime.now(COLOMBO_TZ)
-    filename_base = f"ziggo-driver-payouts-{now_colombo.strftime('%Y%m%d')}"
+    if is_driver_paid:
+        filename_base = f"ziggo-driver-payments-to-ziggo-{now_colombo.strftime('%Y%m%d')}"
+    else:
+        filename_base = f"ziggo-driver-payouts-{now_colombo.strftime('%Y%m%d')}"
 
     headers = [
-        "Payout ID",
+        "Payment ID" if is_driver_paid else "Payout ID",
         "Date & Time",
         "Driver ID",
         "Driver Name",
@@ -9589,7 +9729,7 @@ async def admin_withdrawals_export(
         "Account Number",
         "Account Holder",
         "Amount (Rs.)",
-        "Payout Type",
+        "Payment Type" if is_driver_paid else "Payout Type",
         "Method / Reference / Notes",
         "Status",
     ]
@@ -9615,13 +9755,21 @@ async def admin_withdrawals_export(
             amt = p.amount or Decimal("0")
             total_amount += amt
 
-            kind = p.kind or "payout"
-            if kind == "payout":
-                payout_type = "Direct Payout"
-            elif kind in ("bonus", "incentive_paid"):
-                payout_type = "Incentive / Bonus"
+            if is_driver_paid:
+                if p.kind == fin.COMMISSION_PAYMENT:
+                    payout_type = "Commission Payment"
+                elif p.kind == fin.WALLET_PAYMENT:
+                    payout_type = "Bonus Wallet Payment"
+                else:
+                    payout_type = "Commission Settlement"
             else:
-                payout_type = kind.replace("_", " ").title()
+                kind_val = p.kind or "payout"
+                if kind_val == "payout":
+                    payout_type = "Direct Payout"
+                elif kind_val in ("bonus", "incentive_paid"):
+                    payout_type = "Incentive / Bonus"
+                else:
+                    payout_type = kind_val.replace("_", " ").title()
 
             date_str = format_colombo_dt(p.created_at, "%Y-%m-%d %H:%M:%S")
 
@@ -9658,7 +9806,7 @@ async def admin_withdrawals_export(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Driver Payouts"
+    ws.title = "Driver Payments to Ziggo" if is_driver_paid else "Driver Payouts"
     ws.append(headers)
 
     header_fill = PatternFill(start_color="1E40AF", end_color="1E40AF", fill_type="solid")
@@ -9685,13 +9833,21 @@ async def admin_withdrawals_export(
         amount_val = float(p.amount or 0)
         total_amount += (p.amount or Decimal("0"))
 
-        kind = p.kind or "payout"
-        if kind == "payout":
-            payout_type = "Direct Payout"
-        elif kind in ("bonus", "incentive_paid"):
-            payout_type = "Incentive / Bonus"
+        if is_driver_paid:
+            if p.kind == fin.COMMISSION_PAYMENT:
+                payout_type = "Commission Payment"
+            elif p.kind == fin.WALLET_PAYMENT:
+                payout_type = "Bonus Wallet Payment"
+            else:
+                payout_type = "Commission Settlement"
         else:
-            payout_type = kind.replace("_", " ").title()
+            kind_val = p.kind or "payout"
+            if kind_val == "payout":
+                payout_type = "Direct Payout"
+            elif kind_val in ("bonus", "incentive_paid"):
+                payout_type = "Incentive / Bonus"
+            else:
+                payout_type = kind_val.replace("_", " ").title()
 
         date_str = format_colombo_dt(p.created_at, "%Y-%m-%d %H:%M:%S")
 
@@ -9786,6 +9942,7 @@ async def admin_withdrawals_pending_export(
     format: str = "xlsx",
     search: Optional[str] = None,
     q: Optional[str] = None,
+    filter: Optional[str] = "all",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
@@ -9796,10 +9953,16 @@ async def admin_withdrawals_pending_export(
     from fastapi.responses import Response
 
     search_term = (search or q or "").strip()
-    data = await fin.get_withdrawals_data(db, page=1, page_size=100000, search=search_term)
+    filter_type = (filter or "all").strip().lower()
+    data = await fin.get_withdrawals_data(db, page=1, page_size=100000, search=search_term, filter_type=filter_type)
     rows = data.get("rows", [])
     now_colombo = datetime.now(COLOMBO_TZ)
-    filename_base = f"ziggo-pending-driver-withdrawals-{now_colombo.strftime('%Y%m%d')}"
+    if filter_type == "settlement":
+        filename_base = f"ziggo-settlement-owed-drivers-{now_colombo.strftime('%Y%m%d')}"
+    elif filter_type == "pending":
+        filename_base = f"ziggo-pending-driver-withdrawals-{now_colombo.strftime('%Y%m%d')}"
+    else:
+        filename_base = f"ziggo-all-drivers-withdrawals-{now_colombo.strftime('%Y%m%d')}"
 
     headers = [
         "Driver ID", "Name", "Phone Number", "Vehicle Number", "Vehicle Type",
@@ -9966,15 +10129,44 @@ async def admin_finance_drivers(
     request: Request,
     page: int = 1,
     sort: str = "latest_ride",
+    q: str = "",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
     if sort not in ("latest_ride", "earnings", "total_earnings"):
         sort = "latest_ride"
     rows = await fin.driver_finance_table(db, sort_by=sort)
+
+    # Search filter: name, driver_id, or phone
+    search = q.strip().lower()
+    if search:
+        filtered = []
+        for r in rows:
+            name_match = search in (r.get("name") or "").lower()
+            id_match = search in str(r.get("driver_id") or "")
+            phone_match = search in (r.get("phone") or "").lower().replace(" ", "")
+            if name_match or id_match or phone_match:
+                filtered.append(r)
+        rows = filtered
+
+    total = len(rows)
+
+    summary = {
+        "total_earnings": sum(float(r.get("total_earnings") or 0) for r in rows),
+        "settlement_amount": sum(float(r.get("settlement_amount") or 0) for r in rows),
+        "this_month": sum(float(r.get("this_month") or 0) for r in rows),
+        "this_week": sum(float(r.get("this_week") or 0) for r in rows),
+        "today": sum(float(r.get("today") or 0) for r in rows),
+        "total_rides": sum(int(r.get("rides") or 0) for r in rows),
+        "total_food": sum(int(r.get("food_deliveries") or 0) for r in rows),
+        "total_market": sum(int(r.get("market_deliveries") or 0) for r in rows),
+        "online_drivers_count": sum(1 for r in rows if r.get("is_online")),
+        "owing_drivers_count": sum(1 for r in rows if (r.get("settlement_amount") or 0) > 0),
+        "total_drivers": total,
+    }
+
     limit = 50
     offset = (page - 1) * limit
-    total = len(rows)
     total_pages = (total + limit - 1) // limit
     paginated_rows = rows[offset:offset+limit]
 
@@ -9986,10 +10178,12 @@ async def admin_finance_drivers(
         request, "finance_drivers.html",
         {
             "request": request,
-            "active_page": "finance",
+            "active_page": "driver-earnings",
             "rows": paginated_rows,
             "page": page,
             "sort": sort,
+            "q": q,
+            "summary": summary,
             "total_pages": total_pages,
             "total_drivers": total,
             "start_idx": start_idx,
@@ -12590,7 +12784,7 @@ async def admin_launch_locations(
         request, "launch_locations.html",
         {"request": request, "active_page": "launch_locations", "rows": rows, "current": current,
          "districts": DISTRICTS, "services": LAUNCH_SERVICES, "today": today.isoformat(), "error": error,
-         "gmap_key": settings.GOOGLE_MAPS_API_KEY or ""},
+         "gmap_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or "")},
     )
 
 
@@ -12694,7 +12888,7 @@ async def surge_zones_page(request: Request, db: AsyncSession = Depends(get_db),
     ]
 
     # Need GOOGLE_MAPS_API_KEY
-    gmap_key = settings.GOOGLE_MAPS_API_KEY or ""
+    gmap_key = (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or "")
     return templates.TemplateResponse("surge_zones.html", {
         "request": request,
         "admin": admin_user,
@@ -12748,7 +12942,7 @@ async def custom_fare_zones_page(request: Request, db: AsyncSession = Depends(ge
         for z in zones_objs
     ]
 
-    gmap_key = settings.GOOGLE_MAPS_API_KEY or ""
+    gmap_key = (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or "")
     return templates.TemplateResponse("custom_fare_zones.html", {
         "request": request,
         "admin": admin_user,
