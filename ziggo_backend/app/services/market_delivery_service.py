@@ -55,17 +55,18 @@ def compute_delivery_fee(
 ) -> Decimal:
     """Distance + weight delivery fee, clamped and rounded to whole rupees.
 
-    `base_fee_override` lets a vendor's own `delivery_fee` replace BASE_FEE
-    while still layering distance and weight on top.
+    `base_fee_override` (vendor `delivery_fee`) and `boost` are flat rupee (Rs.)
+    amounts; when `base_fee_override` is unset or 0, base falls back to
+    `pickup_fee`% of `items_subtotal` (or BASE_FEE).
     """
     if base_fee_override is not None and base_fee_override > 0:
-        base = items_subtotal * (base_fee_override / Decimal("100"))
+        base = base_fee_override
     elif pickup_fee is not None:
         base = items_subtotal * (pickup_fee / Decimal("100"))
     else:
         base = BASE_FEE
     per_km = per_km_rate if per_km_rate is not None else PER_KM
-    boost_val = items_subtotal * (boost / Decimal("100")) if boost is not None else Decimal("0")
+    boost_val = boost if boost is not None else Decimal("0")
     dist = Decimal(str(max(0.0, distance_km)))
 
     distance_fee = base + per_km * max(Decimal("0"), dist - FREE_KM) + boost_val

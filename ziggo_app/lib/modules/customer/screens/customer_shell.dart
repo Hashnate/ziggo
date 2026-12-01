@@ -9,6 +9,7 @@ import '../../../core/services/location_intent_service.dart';
 import '../../../core/widgets/curved_navbar.dart';
 import '../../../core/widgets/guest_login_prompt.dart';
 import '../../auth/auth_provider.dart';
+import '../food_provider.dart';
 import 'fare_estimate_screen.dart';
 import 'home_screen.dart';
 import 'market_home_screen.dart';
@@ -91,8 +92,15 @@ class CustomerShellState extends State<CustomerShell> {
     }
 
     var perm = await Geolocator.checkPermission();
+    final hadPermission = perm == LocationPermission.always || perm == LocationPermission.whileInUse;
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
+    }
+
+    if (!hadPermission &&
+        (perm == LocationPermission.always || perm == LocationPermission.whileInUse) &&
+        mounted) {
+      context.read<FoodProvider>().fetchHome();
     }
 
     if (perm == LocationPermission.deniedForever) {

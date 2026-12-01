@@ -1,6 +1,6 @@
 """Food delivery endpoints (PickMe Food equivalent)."""
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 import secrets
 
@@ -215,40 +215,35 @@ async def food_home(
     )
 
     from ...models import MarketAd
-    # Get active restaurant advertisements
-    ads_q = await db.execute(
-        select(MarketAd)
-        .options(selectinload(MarketAd.restaurant))
-        .where(
-            MarketAd.is_active == True,
-            MarketAd.restaurant_id != None
-        )
-    )
-    ads = ads_q.scalars().all()
-    
-    # Filter restaurant ads by target radius if lat/lng are provided
+
+    # Geofenced restaurant partner ads require the caller's coordinates so
+    # distant outlets (e.g. another city) are never shown when location is unknown.
     active_ad_banners = []
-    for ad in ads:
-        r = ad.restaurant
-        if r is None or not r.is_active:
-            continue
-        
-        # Check coordinates and radius targeting
-        if lat is not None and lng is not None:
-            if r.lat is not None and r.lng is not None:
-                distance_km = haversine_km(lat, lng, float(r.lat), float(r.lng))
-                if distance_km > float(ad.radius_km):
-                    continue
-            else:
-                continue # if location is requested but restaurant has no lat/lng, skip
-        
-        active_ad_banners.append({
-            "id": ad.id,
-            "title": r.name,
-            "image_url": ad.image_url,
-            "link_type": "restaurant",
-            "link_value": str(ad.restaurant_id),
-        })
+    if lat is not None and lng is not None:
+        ads_q = await db.execute(
+            select(MarketAd)
+            .options(selectinload(MarketAd.restaurant))
+            .where(
+                MarketAd.is_active == True,  # noqa: E712
+                MarketAd.restaurant_id != None,  # noqa: E711
+            )
+            .order_by(MarketAd.display_order, MarketAd.id)
+        )
+        for ad in ads_q.scalars().all():
+            r = ad.restaurant
+            if r is None or not r.is_active or r.lat is None or r.lng is None:
+                continue
+            distance_km = haversine_km(lat, lng, float(r.lat), float(r.lng))
+            if distance_km > float(ad.radius_km):
+                continue
+
+            active_ad_banners.append({
+                "id": ad.id,
+                "title": r.name,
+                "image_url": ad.image_url,
+                "link_type": "restaurant",
+                "link_value": str(ad.restaurant_id),
+            })
 
     banners_list = [
         {
@@ -433,6 +428,25 @@ async def get_menu(restaurant_id: int, db: AsyncSession = Depends(get_db)):
     return q.scalars().all()
 
 
+def _compute_food_delivery_fee(r: Restaurant, items_subtotal: Decimal, dist_km: float) -> Decimal:
+    """Compute base food delivery fee from restaurant settings.
+
+    `delivery_fee` and `boost` are flat rupee (Rs.) amounts; when
+    `delivery_fee` is unset or 0, pickup falls back to `pickup_fee`% of items_subtotal.
+    """
+    pickup_pct = r.pickup_fee if r.pickup_fee is not None else Decimal("70.00")
+    per_km = r.per_km_rate if r.per_km_rate is not None else Decimal("40.00")
+    boost_val = Decimal(str(r.boost)) if r.boost is not None else Decimal("0.00")
+
+    if r.delivery_fee is not None and r.delivery_fee > 0:
+        pickup = Decimal(str(r.delivery_fee))
+    else:
+        pickup = items_subtotal * (pickup_pct / Decimal("100"))
+
+    base_delivery_fee = pickup + per_km * Decimal(str(dist_km)) + boost_val
+    return base_delivery_fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
 @router.post("/quote")
 async def quote_delivery(
     body: dict = Body(...),
@@ -460,9 +474,6 @@ async def quote_delivery(
     if r.lat is None or r.lng is None:
         raise HTTPException(status_code=400, detail="Restaurant location not set")
 
-    from ...services.fare_service import haversine_km
-    from decimal import Decimal, ROUND_HALF_UP
-
     items = body.get("items") or []
     items_subtotal = Decimal("0.00")
     for item_data in items:
@@ -484,18 +495,7 @@ async def quote_delivery(
             pass
 
     dist_km = haversine_km(float(r.lat), float(r.lng), drop_lat, drop_lng)
-    pickup_pct = r.pickup_fee if r.pickup_fee is not None else Decimal("70.00")
-    per_km = r.per_km_rate if r.per_km_rate is not None else Decimal("40.00")
-    boost_pct = r.boost if r.boost is not None else Decimal("0.00")
-    
-    if r.delivery_fee is not None and r.delivery_fee > 0:
-        pickup = items_subtotal * (r.delivery_fee / Decimal("100"))
-    else:
-        pickup = items_subtotal * (pickup_pct / Decimal("100"))
-    boost_val = items_subtotal * (boost_pct / Decimal("100"))
-    
-    base_delivery_fee = pickup + per_km * Decimal(str(dist_km)) + boost_val
-    base_delivery_fee = base_delivery_fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    base_delivery_fee = _compute_food_delivery_fee(r, items_subtotal, dist_km)
 
     from ...services import loyalty_service as L
     discounted_delivery_fee = await L.gold_delivery_fee(db, customer, base_delivery_fee)
@@ -577,24 +577,11 @@ async def create_food_order(
         delivery_fee = Decimal("0")
         app_usage_charge = Decimal(str(body.app_usage_charge or 0.0))
     else:
-        from ...services.fare_service import haversine_km
-        from decimal import ROUND_HALF_UP
         if r.lat is not None and r.lng is not None and body.delivery_lat is not None and body.delivery_lng is not None:
             dist_km = haversine_km(float(r.lat), float(r.lng), float(body.delivery_lat), float(body.delivery_lng))
-            pickup_pct = r.pickup_fee if r.pickup_fee is not None else Decimal("70.00")
-            per_km = r.per_km_rate if r.per_km_rate is not None else Decimal("40.00")
-            boost_pct = r.boost if r.boost is not None else Decimal("0.00")
-            
-            if r.delivery_fee is not None and r.delivery_fee > 0:
-                pickup = total * (r.delivery_fee / Decimal("100"))
-            else:
-                pickup = total * (pickup_pct / Decimal("100"))
-            boost_val = total * (boost_pct / Decimal("100"))
-            
-            base_delivery_fee = pickup + per_km * Decimal(str(dist_km)) + boost_val
-            base_delivery_fee = base_delivery_fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            base_delivery_fee = _compute_food_delivery_fee(r, total, dist_km)
         else:
-            base_delivery_fee = total * (Decimal(str(r.delivery_fee or 0)) / Decimal("100"))
+            base_delivery_fee = Decimal(str(r.delivery_fee or 0))
 
         # BRD: RW-03 — Gold member gets the configured delivery-fee discount.
         discounted_delivery_fee = await L.gold_delivery_fee(db, customer, base_delivery_fee)

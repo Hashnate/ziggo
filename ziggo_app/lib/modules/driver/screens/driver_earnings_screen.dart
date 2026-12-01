@@ -706,7 +706,10 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
       return _infoCard('Could not load your earnings. Pull down to retry.');
     }
     final collected = _d(s, 'collected');
-    final commission = _d(s, 'commission');
+    final lifetimeCommission = s.containsKey('lifetime_commission')
+        ? _d(s, 'lifetime_commission')
+        : _d(s, 'commission');
+    final commissionPaid = _d(s, 'commission_paid');
     final outstanding = _d(s, 'outstanding_commission');
     final earnings = _d(s, 'earnings');
     final paid = _d(s, 'paid');
@@ -763,8 +766,14 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
             ],
           ),
           const Divider(height: 24, color: AppColors.divider),
-          _rateRow('Admin commission', 'Rs.${formatAmount(commission, 2)}',
-              negative: true),
+          _rateRow('Total commission (lifetime)',
+              'Rs.${formatAmount(lifetimeCommission, 2)}'),
+          if (commissionPaid > 0)
+            _rateRow('Commission settled',
+                'Rs.${formatAmount(commissionPaid, 2)}',
+                highlight: true),
+          _rateRow('Commission due', 'Rs.${formatAmount(outstanding, 2)}',
+              negative: outstanding > 0),
           _rateRow('Driver earnings', 'Rs.${formatAmount(earnings, 2)}',
               highlight: true),
           const Divider(height: 24, color: AppColors.divider),

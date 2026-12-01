@@ -152,15 +152,6 @@
                     <td class="px-6 py-3">
                         <div class="flex items-center gap-2 whitespace-nowrap">
                             <a href="/admin/restaurants/{{ r.id }}" class="px-3 py-1.5 rounded-lg bg-ziggo-soft text-ziggo text-xs font-bold inline-flex items-center gap-1.5 hover:bg-ziggo hover:text-white transition">Manage →</a>
-                            {% if r.is_active %}
-                                <form method="post" action="/admin/restaurants/{{ r.id }}/suspend" onsubmit="return confirm('Suspend this restaurant? It will stop receiving orders.');" class="inline">
-                                    <button class="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 text-xs font-bold hover:bg-red-600 hover:text-white transition">Suspend</button>
-                                </form>
-                            {% else %}
-                                <form method="post" action="/admin/restaurants/{{ r.id }}/approve" class="inline">
-                                    <button class="px-3 py-1.5 rounded-lg bg-green-50 text-green-700 text-xs font-bold hover:bg-green-600 hover:text-white transition">Approve</button>
-                                </form>
-                            {% endif %}
                             <button
                                 onclick='openEditRestaurant({{ r.id }}, {{ r.name|tojson }}, {{ (r.description or "")|tojson }}, {{ (r.cuisine or "")|tojson }}, {{ (r.address or "")|tojson }}, {{ (r.phone_number or "")|tojson }}, {{ (r.opening_time or "")|tojson }}, {{ (r.closing_time or "")|tojson }}, {{ (r.delivery_fee if r.delivery_fee is not none else 0)|float }}, {{ (r.eta_minutes if r.eta_minutes is not none else 30) }}, {{ (r.owner_phone or "")|tojson }}, {{ (r.owner_full_name or "")|tojson }}, {{ (r.lat if r.lat is not none else 6.9271)|float }}, {{ (r.lng if r.lng is not none else 79.8612)|float }}, {{ (r.image_url or "")|tojson }}, {{ (r.pickup_fee if r.pickup_fee is not none else 70.0)|float }}, {{ (r.per_km_rate if r.per_km_rate is not none else 40.0)|float }}, {{ (r.boost if r.boost is not none else 0.0)|float }}, {{ (r.commission_percentage if r.commission_percentage is not none else 20.0)|float }}, {{ (r.max_settle_amount if r.max_settle_amount is not none else 1000.0)|float }})'
                                 class="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-600 text-xs font-bold hover:bg-blue-600 hover:text-white transition inline-flex items-center gap-1"
@@ -173,6 +164,15 @@
                                     <i class="fas fa-trash text-[10px]"></i>
                                 </button>
                             </form>
+                            {% endif %}
+                            {% if r.is_active %}
+                                <form method="post" action="/admin/restaurants/{{ r.id }}/suspend" onsubmit="return confirm('Suspend this restaurant? It will stop receiving orders.');" class="inline">
+                                    <button class="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 text-xs font-bold hover:bg-red-600 hover:text-white transition">Suspend</button>
+                                </form>
+                            {% else %}
+                                <form method="post" action="/admin/restaurants/{{ r.id }}/approve" class="inline">
+                                    <button class="px-3 py-1.5 rounded-lg bg-green-50 text-green-700 text-xs font-bold hover:bg-green-600 hover:text-white transition">Approve</button>
+                                </form>
                             {% endif %}
                         </div>
                     </td>
@@ -289,8 +289,8 @@
                     <input id="edit_r_closing" name="closing_time" type="time" class="w-full px-3 py-2.5 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-sm">
                 </div>
                 <div>
-                    <label class="block text-[10px] font-bold text-gray-500 mb-1 uppercase">Delivery Fee (%)</label>
-                    <input id="edit_r_delivery_fee" name="delivery_fee" type="number" step="0.01" min="0" max="100" class="w-full px-3 py-2.5 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-sm">
+                    <label class="block text-[10px] font-bold text-gray-500 mb-1 uppercase">Delivery Fee (Rs.)</label>
+                    <input id="edit_r_delivery_fee" name="delivery_fee" type="number" step="0.01" min="0" class="w-full px-3 py-2.5 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-sm">
                 </div>
                 <div>
                     <label class="block text-[10px] font-bold text-gray-500 mb-1 uppercase">ETA (minutes)</label>
@@ -305,8 +305,8 @@
                     <input id="edit_r_per_km_rate" name="per_km_rate" type="number" step="0.01" min="0" required class="w-full px-3 py-2.5 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-sm">
                 </div>
                 <div>
-                    <label class="block text-[10px] font-bold text-gray-500 mb-1 uppercase">Boost (%) *</label>
-                    <input id="edit_r_boost" name="boost" type="number" step="0.01" min="0" max="100" required class="w-full px-3 py-2.5 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-sm">
+                    <label class="block text-[10px] font-bold text-gray-500 mb-1 uppercase">Boost (Rs.) *</label>
+                    <input id="edit_r_boost" name="boost" type="number" step="0.01" min="0" required class="w-full px-3 py-2.5 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-sm">
                 </div>
                 <div>
                     <label class="block text-[10px] font-bold text-gray-500 mb-1 uppercase">Commission Percentage (%) *</label>

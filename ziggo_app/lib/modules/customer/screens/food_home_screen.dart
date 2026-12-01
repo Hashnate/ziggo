@@ -71,8 +71,10 @@ class _FoodHomeScreenState extends State<FoodHomeScreen> {
   Future<void> _bootstrap() async {
     final food = context.read<FoodProvider>();
     final addresses = context.read<AddressesProvider>();
-    food.fetchHome();
     food.fetchFavorites();
+    if (food.deliveryLat != null && food.deliveryLng != null) {
+      food.fetchHome();
+    }
     await addresses.refresh();
     if (!mounted) return;
     if (food.deliveryLat == null && addresses.items.isNotEmpty) {
@@ -80,7 +82,7 @@ class _FoodHomeScreenState extends State<FoodHomeScreen> {
         (a) => a['is_default'] == true,
         orElse: () => addresses.items.first,
       );
-      // setDeliveryLocation triggers the restaurant refetch (nearest-first).
+      // setDeliveryLocation triggers both fetchHome (geofenced banners) and fetchRestaurants.
       food.setDeliveryLocation(
         label: def['label']?.toString() ?? 'Delivery',
         subtitle: def['address']?.toString(),
@@ -88,6 +90,9 @@ class _FoodHomeScreenState extends State<FoodHomeScreen> {
         lng: (def['lng'] as num).toDouble(),
       );
     } else {
+      if (food.deliveryLat == null || food.deliveryLng == null) {
+        food.fetchHome();
+      }
       food.fetchRestaurants();
     }
 

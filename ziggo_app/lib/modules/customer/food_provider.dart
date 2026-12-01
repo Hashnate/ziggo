@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/map/maps_service.dart';
 import '../../core/network/api_client.dart';
 
 class FoodProvider extends ChangeNotifier {
@@ -13,6 +14,7 @@ class FoodProvider extends ChangeNotifier {
   List<Map<String, dynamic>> _categories = const [];
   List<Map<String, dynamic>> _collections = const [];
   List<Map<String, dynamic>> _deals = const [];
+  int _homeFetchSeq = 0;
 
   // Active home-screen filters (tap a category/collection chip).
   int? _selectedCategoryId;
@@ -85,13 +87,31 @@ class FoodProvider extends ChangeNotifier {
       );
 
   Future<void> fetchHome() async {
+    final int seq = ++_homeFetchSeq;
     try {
-      final queryParams = <String, dynamic>{};
-      if (_deliveryLat != null && _deliveryLng != null) {
-        queryParams['lat'] = _deliveryLat;
-        queryParams['lng'] = _deliveryLng;
+      double? lat = _deliveryLat;
+      double? lng = _deliveryLng;
+      if (lat == null || lng == null) {
+        final point = await MapsService.instance.silentCurrentPoint();
+        if (point != null) {
+          lat = point.latitude;
+          lng = point.longitude;
+        }
       }
-      final resp = await ApiClient.instance.dio.get('/food/home', queryParameters: queryParams);
+      // Prefer delivery coordinates if they were set while awaiting GPS.
+      lat = _deliveryLat ?? lat;
+      lng = _deliveryLng ?? lng;
+
+      final queryParams = <String, dynamic>{};
+      if (lat != null && lng != null) {
+        queryParams['lat'] = lat;
+        queryParams['lng'] = lng;
+      }
+      final resp = await ApiClient.instance.dio.get(
+        '/food/home',
+        queryParameters: queryParams.isEmpty ? null : queryParams,
+      );
+      if (seq != _homeFetchSeq) return;
       final data = Map<String, dynamic>.from(resp.data as Map);
       _banners = _asList(data['banners']);
       _categories = _asList(data['categories']);
@@ -120,6 +140,7 @@ class FoodProvider extends ChangeNotifier {
     _deliveryLat = lat;
     _deliveryLng = lng;
     notifyListeners();
+    fetchHome();
     fetchRestaurants();
   }
 

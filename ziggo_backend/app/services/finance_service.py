@@ -1400,6 +1400,11 @@ def _paid_out(rows) -> Decimal:
     return sum((_dec(p.amount) for p in rows if ledger_kind(p) in (PAYOUT, INCENTIVE_PAID)), Decimal("0"))
 
 
+def _commission_settled(rows) -> Decimal:
+    """Commission already settled via office/card payments or bonus wallet."""
+    return sum((_dec(p.amount) for p in rows if ledger_kind(p) in (COMMISSION_PAYMENT, WALLET_PAYMENT)), Decimal("0"))
+
+
 async def _driver_job_totals(db: AsyncSession, driver_id: int) -> tuple[Decimal, Decimal]:
     """(earned, cash collected) over the driver's completed rides and deliveries.
     On a cash job the driver keeps the cash, so earned - collected is minus Ziggo's
@@ -1627,11 +1632,14 @@ async def get_driver_earnings_summary(db: AsyncSession, driver_id: int) -> dict:
     pq = await db.execute(select(DriverPayout).where(DriverPayout.driver_id == driver_id))
     ledger = pq.scalars().all()
     balance = earnings - cash_collected + _ledger_total(ledger)
+    outstanding = max(Decimal("0"), -balance)
 
     return {
         "collected": float(collected),
-        "commission": float(collected - earnings),
-        "outstanding_commission": float(max(Decimal("0"), -balance)),
+        "commission": float(outstanding),
+        "lifetime_commission": float(collected - earnings),
+        "commission_paid": float(_commission_settled(ledger)),
+        "outstanding_commission": float(outstanding),
         "earnings": float(earnings),
         "paid": float(_paid_out(ledger)),
         "pending": float(max(Decimal("0"), balance)),

@@ -128,6 +128,43 @@ class MapsService {
     }
   }
 
+  /// Returns the device's current or recent coordinates without prompting
+  /// the user for location permissions. Returns `null` if location services
+  /// are off or permission has not been granted yet.
+  Future<LatLng?> silentCurrentPoint() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      final perm = await Geolocator.checkPermission();
+      if (perm != LocationPermission.always &&
+          perm != LocationPermission.whileInUse) {
+        return null;
+      }
+
+      Position? last;
+      try {
+        last = await Geolocator.getLastKnownPosition();
+      } catch (_) {}
+      if (last != null &&
+          DateTime.now().difference(last.timestamp) < const Duration(minutes: 5)) {
+        return LatLng(last.latitude, last.longitude);
+      }
+
+      try {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 4),
+          ),
+        );
+        return LatLng(pos.latitude, pos.longitude);
+      } catch (_) {
+        return last == null ? null : LatLng(last.latitude, last.longitude);
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Place suggestions in Sri Lanka, biased to [near] or else to where the
   /// device is. Pass the same [sessionToken] for every search of one pick.
   Future<List<PlacePrediction>> autocomplete(

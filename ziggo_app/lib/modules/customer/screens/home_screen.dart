@@ -118,6 +118,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (mounted) {
+        context.read<FoodProvider>().fetchHome();
         context.read<BookingProvider>().loadActive().whenComplete(() {
           _checkPendingRating();
         });
