@@ -99,6 +99,14 @@ _URGENT_EVENTS = {
     "market_order_update",
 }
 
+# Silent data-only control events sent via FCM to wake backgrounded/killed
+# devices (e.g. stopping a ringing ride alert) without showing any banner.
+_SILENT_DATA_EVENTS = {
+    "ride_taken",
+    "order_taken",
+    "market_order_taken",
+}
+
 
 async def _send_to_token(
     token: str,
@@ -144,17 +152,26 @@ async def _send_to_token(
         android_channel = "ziggo_general_alerts_v2"
         ios_sound = "default"
 
-    # Always mirror title/body into `data` so the client-side background
-    # and foreground handlers have access to complete notification information.
+    # Always mirror non-empty title/body into `data` so the client-side
+    # background and foreground handlers have access to complete notification
+    # information. Silent control events omit title/body so foreground handlers
+    # exit early without displaying a visible notification.
     payload_data = {k: str(v) for k, v in (data or {}).items()}
-    payload_data["title"] = title
-    payload_data["body"] = body
+    is_silent_control = event in _SILENT_DATA_EVENTS
+    if not is_silent_control:
+        payload_data["title"] = title
+        payload_data["body"] = body
 
-    if event in ("new_ride_request", "ride_taken", "order_taken", "market_order_taken"):
+    if event == "new_ride_request" or is_silent_control:
         # Android: High-priority DATA-ONLY payload so that Android's FCM client
         # immediately wakes up firebaseMessagingBackgroundHandler.
         # For new_ride_request: displays incoming alarm overlay.
         # For ride_taken: silently cancels any ongoing alarm and notification on other drivers.
+        apns_headers = (
+            {"apns-push-type": "background", "apns-priority": "5"}
+            if is_silent_control
+            else {"apns-priority": "10"}
+        )
         msg = messaging.Message(
             token=token,
             data=payload_data,
@@ -162,7 +179,7 @@ async def _send_to_token(
                 priority="high",
             ),
             apns=messaging.APNSConfig(
-                headers={"apns-priority": "10"},
+                headers=apns_headers,
                 payload=messaging.APNSPayload(
                     aps=messaging.Aps(
                         sound=ios_sound if event == "new_ride_request" else None,
@@ -374,7 +391,7 @@ def fire_and_forget(user_id: int, event: str, payload: dict) -> None:
         return
 
     title, body = _format(event, payload)
-    if not title:
+    if not title and event not in _SILENT_DATA_EVENTS:
         # Event has no notification mapping (e.g. driver_location_update) —
         # this is intentional, don't spam the log.
         return
@@ -492,6 +509,8 @@ def _format(event: str, payload: dict) -> tuple[str, str]:
         if str(status).lower() in ("cancelled", "canceled"):
             return ("Order Cancelled", "Your market order has been cancelled.")
         return ("Order update", f"Your market order is now {status}.")
-    if event in ("ride_taken", "order_taken", "market_order_taken"):
-        return ("Ride taken", "Another driver accepted this request")
+    if event in _SILENT_DATA_EVENTS:
+        # Silent control events stop the other drivers' alarm in the background
+        # isolate without triggering any foreground or tray notification.
+        return ("", "")
     return ("", "")

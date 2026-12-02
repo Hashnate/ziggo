@@ -170,7 +170,7 @@ async def test_admin_restaurants_preserves_rates_and_zeroes():
                 err_html = new_err_resp.body.decode("utf-8")
                 assert 'name="max_settle_amount"' in err_html
                 assert 'value="1500.0"' in err_html
-                assert 'name="pickup_fee" type="number" step="0.01" min="0" max="100" required value="0.0"' in err_html
+                assert 'name="pickup_fee" type="number" step="0.01" min="0" required value="0.0"' in err_html
             finally:
                 await db.rollback()
                 await _clean(db)

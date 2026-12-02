@@ -46,16 +46,20 @@ class DeliveryFeeAndBoostAmountTests(unittest.TestCase):
         fee_higher_cart = _compute_food_delivery_fee(restaurant, Decimal("5000.00"), 3.0)
         self.assertEqual(fee_higher_cart, Decimal("320"))
 
-    def test_food_zero_delivery_fee_falls_back_to_pickup_pct_with_flat_boost(self):
+    def test_food_zero_delivery_fee_falls_back_to_pickup_rs_with_flat_boost(self):
         restaurant = SimpleNamespace(
             delivery_fee=Decimal("0.00"),
-            pickup_fee=Decimal("10.00"),
+            pickup_fee=Decimal("130.00"),
             per_km_rate=Decimal("40.00"),
             boost=Decimal("120.00"),
         )
-        # 10% of 1000 = 100 + 40 * 2.0 + 120 (flat boost > 100) = 300
+        # 130 (flat pickup_fee > 100) + 40 * 2.0 + 120 (flat boost > 100) = 330
         fee = _compute_food_delivery_fee(restaurant, Decimal("1000.00"), 2.0)
-        self.assertEqual(fee, Decimal("300"))
+        self.assertEqual(fee, Decimal("330"))
+
+        # Changing items_subtotal must not change fee when pickup_fee is flat Rs.
+        fee_higher_cart = _compute_food_delivery_fee(restaurant, Decimal("5000.00"), 2.0)
+        self.assertEqual(fee_higher_cart, Decimal("330"))
 
     def test_market_delivery_fee_and_boost_use_flat_rupees(self):
         # distance_km=4 -> 2 km over FREE_KM (2km) * 40 = 80
@@ -88,19 +92,19 @@ class DeliveryFeeAndBoostAmountTests(unittest.TestCase):
         # 0 km distance -> base 220 + boost 60 = 280
         self.assertEqual(q["fee"], Decimal("280"))
 
-    def test_market_zero_delivery_fee_falls_back_to_pickup_pct_with_flat_boost(self):
-        # base_fee_override=0 -> falls back to pickup_fee 10% of 1000 = 100
-        # dist 2km (<= FREE_KM) -> 0 distance extra, boost=150 (flat) -> 250
+    def test_market_zero_delivery_fee_falls_back_to_pickup_rs_with_flat_boost(self):
+        # base_fee_override=0 -> falls back to flat pickup_fee=140 (> 100)
+        # dist 2km (<= FREE_KM) -> 0 distance extra, boost=150 (flat) -> 290
         fee = compute_delivery_fee(
             distance_km=2.0,
             weight_kg=Decimal("1.0"),
             base_fee_override=Decimal("0.00"),
-            pickup_fee=Decimal("10.00"),
+            pickup_fee=Decimal("140.00"),
             per_km_rate=Decimal("40.00"),
             boost=Decimal("150.00"),
             items_subtotal=Decimal("1000.00"),
         )
-        self.assertEqual(fee, Decimal("250"))
+        self.assertEqual(fee, Decimal("290"))
 
     def test_booking_responses_use_flat_boost_amount(self):
         now = datetime.now(timezone.utc)
@@ -129,13 +133,13 @@ class DeliveryFeeAndBoostAmountTests(unittest.TestCase):
                 address="Main St",
                 lat=Decimal("6.9271"),
                 lng=Decimal("79.8612"),
-                pickup_fee=Decimal("10.00"),
+                pickup_fee=Decimal("85.00"),
                 boost=Decimal("125.00"),
             ),
         )
         food_resp = asyncio.run(_food_order_to_booking_response(_FakeAsyncDB(), food_order))
         self.assertEqual(food_resp.boost, 125.0)
-        self.assertEqual(food_resp.pickup_fee, 200.0)
+        self.assertEqual(food_resp.pickup_fee, 85.0)
 
         market_order = SimpleNamespace(
             id=2,
@@ -164,13 +168,13 @@ class DeliveryFeeAndBoostAmountTests(unittest.TestCase):
                 address="Market St",
                 lat=Decimal("6.9271"),
                 lng=Decimal("79.8612"),
-                pickup_fee=Decimal("10.00"),
+                pickup_fee=Decimal("95.00"),
                 boost=Decimal("175.00"),
             ),
         )
         market_resp = asyncio.run(_market_order_to_booking_response(_FakeAsyncDB(), market_order))
         self.assertEqual(market_resp.boost, 175.0)
-        self.assertEqual(market_resp.pickup_fee, 300.0)
+        self.assertEqual(market_resp.pickup_fee, 95.0)
 
     def test_admin_templates_use_amount_not_percent_for_delivery_fee_and_boost(self):
         templates_dir = Path("/app/ziggo_admin_panel/templates")
@@ -180,13 +184,15 @@ class DeliveryFeeAndBoostAmountTests(unittest.TestCase):
         for fname in ("restaurant_new.html", "restaurants.html", "market_new.html", "market.html"):
             html = (templates_dir / fname).read_text(encoding="utf-8")
             self.assertNotIn("Delivery Fee (%)", html, fname)
+            self.assertNotIn("Pickup Fee (%)", html, fname)
             self.assertNotIn("Boost (%)", html, fname)
             self.assertIn("Delivery Fee (Rs.)", html, fname)
+            self.assertIn("Pickup Fee (Rs.)", html, fname)
             self.assertIn("Boost (Rs.)", html, fname)
 
-            # Verify no max="100" remains on delivery_fee or boost inputs
+            # Verify no max="100" remains on delivery_fee, pickup_fee, or boost inputs
             for line in html.splitlines():
-                if 'name="delivery_fee"' in line or 'name="boost"' in line:
+                if 'name="delivery_fee"' in line or 'name="pickup_fee"' in line or 'name="boost"' in line:
                     self.assertNotIn('max="100"', line, f"{fname}: {line}")
 
 

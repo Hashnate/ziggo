@@ -431,17 +431,16 @@ async def get_menu(restaurant_id: int, db: AsyncSession = Depends(get_db)):
 def _compute_food_delivery_fee(r: Restaurant, items_subtotal: Decimal, dist_km: float) -> Decimal:
     """Compute base food delivery fee from restaurant settings.
 
-    `delivery_fee` and `boost` are flat rupee (Rs.) amounts; when
-    `delivery_fee` is unset or 0, pickup falls back to `pickup_fee`% of items_subtotal.
+    `delivery_fee`, `pickup_fee`, and `boost` are flat rupee (Rs.) amounts;
+    when `delivery_fee` is unset or 0, pickup falls back to `pickup_fee`.
     """
-    pickup_pct = r.pickup_fee if r.pickup_fee is not None else Decimal("70.00")
     per_km = r.per_km_rate if r.per_km_rate is not None else Decimal("40.00")
     boost_val = Decimal(str(r.boost)) if r.boost is not None else Decimal("0.00")
 
     if r.delivery_fee is not None and r.delivery_fee > 0:
         pickup = Decimal(str(r.delivery_fee))
     else:
-        pickup = items_subtotal * (pickup_pct / Decimal("100"))
+        pickup = Decimal(str(r.pickup_fee)) if r.pickup_fee is not None else Decimal("70.00")
 
     base_delivery_fee = pickup + per_km * Decimal(str(dist_km)) + boost_val
     return base_delivery_fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP)

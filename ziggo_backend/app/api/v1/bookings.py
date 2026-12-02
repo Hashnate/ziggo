@@ -357,9 +357,7 @@ async def _food_order_to_booking_response(db: AsyncSession, order: FoodOrder) ->
             cust_name = cust.user.full_name
             cust_phone = cust.user.phone_number
 
-    items_total = float(order.total_amount or 0)
-    pickup_pct = float(order.restaurant.pickup_fee) if (order.restaurant and order.restaurant.pickup_fee is not None) else 70.0
-    pickup_fee = items_total * (pickup_pct / 100.0)
+    pickup_fee = float(order.restaurant.pickup_fee) if (order.restaurant and order.restaurant.pickup_fee is not None) else 70.0
     boost = float(order.restaurant.boost) if (order.restaurant and order.restaurant.boost is not None) else 0.0
 
     return BookingResponse(
@@ -468,9 +466,7 @@ async def _market_order_to_booking_response(db: AsyncSession, order: MarketOrder
             cust_name = cust.user.full_name
             cust_phone = cust.user.phone_number
 
-    items_total = float(order.total_amount or 0)
-    pickup_pct = float(order.vendor.pickup_fee) if (order.vendor and order.vendor.pickup_fee is not None) else 70.0
-    pickup_fee = items_total * (pickup_pct / 100.0)
+    pickup_fee = float(order.vendor.pickup_fee) if (order.vendor and order.vendor.pickup_fee is not None) else 70.0
     boost = float(order.vendor.boost) if (order.vendor and order.vendor.boost is not None) else 0.0
 
     return BookingResponse(
@@ -1578,6 +1574,55 @@ async def get_booking(
     return await _booking_to_response(db, b)
 
 
+async def _dismiss_other_driver_alerts(
+    db: AsyncSession,
+    b: Booking,
+    exclude_driver_id: Optional[int] = None,
+) -> None:
+    """Silently stop pending ride alerts on every other alerted or nearby driver."""
+    from ...models import BookingDispatchLog
+
+    target_user_ids: set[int] = set()
+    try:
+        log_stmt = (
+            select(Driver.user_id)
+            .join(BookingDispatchLog, BookingDispatchLog.driver_id == Driver.id)
+            .where(
+                BookingDispatchLog.booking_id == b.id,
+                BookingDispatchLog.was_alerted == True,  # noqa: E712
+            )
+        )
+        if exclude_driver_id is not None:
+            log_stmt = log_stmt.where(BookingDispatchLog.driver_id != exclude_driver_id)
+        log_q = await db.execute(log_stmt)
+        target_user_ids.update(uid for uid in log_q.scalars().all() if uid is not None)
+    except Exception as e:
+        print(f"[dispatch-log] failed to query alerted drivers: {e}")
+
+    dispatch_vehicle = None if (b.is_flash or b.is_courier) else b.service_type
+    b_plat = float(b.pickup_lat) if b.pickup_lat is not None else None
+    b_plng = float(b.pickup_lng) if b.pickup_lng is not None else None
+    if b_plat is not None and b_plng is not None:
+        max_radius = await get_search_radius_for_service(db, dispatch_vehicle, b_plat, b_plng)
+        other_drivers = await find_all_nearby_drivers(
+            db,
+            b_plat,
+            b_plng,
+            dispatch_vehicles(b),
+            max_distance_km=max_radius,
+            exclude_driver_id=exclude_driver_id,
+            allow_back_to_back=not (b.is_flash or b.is_courier or b.is_rental),
+        )
+        target_user_ids.update(od.user_id for od in other_drivers if od.user_id is not None)
+
+    for uid in sorted(target_user_ids):
+        await manager.send(
+            uid,
+            "ride_taken",
+            {"booking_id": b.id, "booking_ref": b.booking_ref},
+        )
+
+
 @router.post("/{booking_id}/accept", response_model=BookingResponse)
 async def accept_booking(
     booking_id: int,
@@ -1726,29 +1771,8 @@ async def accept_booking(
     await db.commit()
     await db.refresh(b)
 
-    # Tell every OTHER nearby driver the ride is gone, so their pending request
-    # card auto-dismisses (driver_provider listens for 'ride_taken'). We re-run
-    # the same proximity query as create_booking to approximate "who was pinged".
-    # Mirror create_booking: flash parcels were broadcast to ALL vehicle types,
-    # so the dismissal needs to reach the same audience.
-    dispatch_vehicle = None if (b.is_flash or b.is_courier) else b.service_type
-    b_plat = float(b.pickup_lat) if b.pickup_lat is not None else None
-    b_plng = float(b.pickup_lng) if b.pickup_lng is not None else None
-    max_radius = await get_search_radius_for_service(db, dispatch_vehicle, b_plat, b_plng)
-    other_drivers = await find_all_nearby_drivers(
-        db,
-        float(b.pickup_lat),
-        float(b.pickup_lng),
-        dispatch_vehicles(b),
-        max_distance_km=max_radius,
-        exclude_driver_id=driver.id,
-    )
-    for od in other_drivers:
-        await manager.send(
-            od.user_id,
-            "ride_taken",
-            {"booking_id": b.id, "booking_ref": b.booking_ref},
-        )
+    # Silently dismiss pending request cards/alarms on every other alerted driver.
+    await _dismiss_other_driver_alerts(db, b, exclude_driver_id=driver.id)
 
     # Notify the customer that a driver accepted
     cq = await db.execute(select(Customer).where(Customer.id == b.customer_id))
@@ -2596,25 +2620,7 @@ async def update_booking_status(
                         data=f'{{"booking_id":{b.id},"booking_ref":"{b.booking_ref}"}}',
                     )
                 )
-        dispatch_vehicle = None if (b.is_flash or b.is_courier) else b.service_type
-        b_plat = float(b.pickup_lat) if b.pickup_lat is not None else None
-        b_plng = float(b.pickup_lng) if b.pickup_lng is not None else None
-        max_radius = await get_search_radius_for_service(db, dispatch_vehicle, b_plat, b_plng)
-
-        other_drivers = await find_all_nearby_drivers(
-            db,
-            float(b.pickup_lat),
-            float(b.pickup_lng),
-            dispatch_vehicles(b),
-            max_distance_km=max_radius,
-            exclude_driver_id=None,
-        )
-        for od in other_drivers:
-            await manager.send(
-                od.user_id,
-                "ride_taken",
-                {"booking_id": b.id, "booking_ref": b.booking_ref},
-            )
+        await _dismiss_other_driver_alerts(db, b, exclude_driver_id=b.driver_id)
     await db.commit()
 
     # Broadcast to admin live feed (for auto-refresh on cancel, complete, etc.)
