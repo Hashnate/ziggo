@@ -465,6 +465,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         final driver = context.read<DriverProvider>();
         if (driver.isOnline) {
           FloatingOverlayService.showFloatingWidget();
+          final pending = driver.pendingRequest;
+          if (pending != null) {
+            FloatingOverlayService.showRideRequestOverlay(pending);
+          }
         }
       }
     }
@@ -838,7 +842,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             ),
             const SizedBox(height: 8),
             const Text(
-              'Show the floating Ziggo icon over other apps (like Google Maps or Spotify) while you are online. Tap it anytime to instantly jump back to Ziggo.',
+              'Show the floating Ziggo icon and incoming ride request popups over other apps (like Google Maps, Phone, or WhatsApp) while you are online so you can accept hires without switching apps.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 14,
@@ -1145,6 +1149,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       driver.clearRideCancelNotice();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showRideCancelledNotice(cancelNotice);
+      });
+    }
+
+    final reqErr = driver.requestErrorNotice;
+    if (reqErr != null) {
+      driver.clearRequestErrorNotice();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(reqErr),
+            backgroundColor: AppColors.warning,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       });
     }
 
@@ -4011,10 +4030,22 @@ class _RideRequestSheet extends StatefulWidget {
 class _RideRequestSheetState extends State<_RideRequestSheet>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late int _secondsLeft;
+  late DateTime _expiresAt;
   Timer? _timer;
   bool _busy = false;
   final AudioPlayer _alertPlayer = AudioPlayer();
   bool _alertSoundPlaying = false;
+
+  int _initialSeconds(Map<String, dynamic> req) {
+    final s = (req['expires_in_seconds'] as num?)?.toInt() ?? 30;
+    return s < 1 ? 1 : s;
+  }
+
+  void _resetCountdown() {
+    final secs = _initialSeconds(widget.request);
+    _secondsLeft = secs;
+    _expiresAt = DateTime.now().add(Duration(seconds: secs));
+  }
 
   @override
   void initState() {
@@ -4024,16 +4055,26 @@ class _RideRequestSheetState extends State<_RideRequestSheet>
     // on the loudspeaker even when the driver is on the home screen or using other apps.
     _startAlertSound();
 
-    _secondsLeft = (widget.request['expires_in_seconds'] as num?)?.toInt() ?? 30;
+    _resetCountdown();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) return;
-      setState(() => _secondsLeft--);
-      if (_secondsLeft <= 0) {
+      final remaining = _expiresAt.difference(DateTime.now()).inSeconds;
+      setState(() => _secondsLeft = remaining < 0 ? 0 : remaining);
+      if (remaining <= 0) {
         t.cancel();
         // Cancel the persistent full-screen notification and stop sound
         _stopAlertSound();
         FcmService.instance.cancelRideAlert();
-        _decline();
+        final isResumed =
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+        if (isResumed) {
+          _decline();
+        } else {
+          // Do not send /decline to the server when the app was minimized;
+          // just clear the expired local card so loadPendingRequest() can recover
+          // if the booking is still SEARCHING when the driver returns.
+          context.read<DriverProvider>().dismissPendingRequest();
+        }
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4042,9 +4083,32 @@ class _RideRequestSheetState extends State<_RideRequestSheet>
   }
 
   @override
+  void didUpdateWidget(covariant _RideRequestSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldId = oldWidget.request['booking_id'] ??
+        oldWidget.request['food_order_id'] ??
+        oldWidget.request['market_order_id'];
+    final newId = widget.request['booking_id'] ??
+        widget.request['food_order_id'] ??
+        widget.request['market_order_id'];
+    if (oldId != newId ||
+        oldWidget.request['expires_in_seconds'] != widget.request['expires_in_seconds']) {
+      _resetCountdown();
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_busy && mounted && _secondsLeft > 0) {
-      _startAlertSound();
+    if (state == AppLifecycleState.resumed && !_busy && mounted) {
+      final remaining = _expiresAt.difference(DateTime.now()).inSeconds;
+      if (remaining > 0) {
+        setState(() => _secondsLeft = remaining);
+        _startAlertSound();
+      } else {
+        _timer?.cancel();
+        _stopAlertSound();
+        context.read<DriverProvider>().dismissPendingRequest();
+      }
     }
   }
 

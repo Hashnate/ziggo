@@ -26,6 +26,9 @@ class MainActivity : FlutterActivity() {
     private var locationMethodChannel: MethodChannel? = null
     private var pendingLocationUri: String? = null
 
+    private var floatingMethodChannel: MethodChannel? = null
+    private var pendingOverlayRideAction: Map<String, String>? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -56,53 +59,90 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lk.ziggo.app/floating_widget").setMethodCallHandler { call, result ->
-            when (call.method) {
-                "canDrawOverlays" -> {
-                    val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        Settings.canDrawOverlays(this)
-                    } else {
-                        true
-                    }
-                    result.success(canDraw)
-                }
-                "requestOverlayPermission" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                        try {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:$packageName")
-                            )
-                            startActivity(intent)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            try {
-                                val fallbackIntent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-                                startActivity(fallbackIntent)
-                                result.success(true)
-                            } catch (e2: Exception) {
-                                result.error("PERMISSION_ERROR", e2.message, null)
-                            }
+        floatingMethodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lk.ziggo.app/floating_widget").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "canDrawOverlays" -> {
+                        val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            Settings.canDrawOverlays(this@MainActivity)
+                        } else {
+                            true
                         }
-                    } else {
+                        result.success(canDraw)
+                    }
+                    "requestOverlayPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this@MainActivity)) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                try {
+                                    val fallbackIntent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                                    startActivity(fallbackIntent)
+                                    result.success(true)
+                                } catch (e2: Exception) {
+                                    result.error("PERMISSION_ERROR", e2.message, null)
+                                }
+                            }
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "showFloatingWidget" -> {
+                        FloatingWidgetService.show(this@MainActivity)
                         result.success(true)
                     }
-                }
-                "showFloatingWidget" -> {
-                    FloatingWidgetService.show(this)
-                    result.success(true)
-                }
-                "hideFloatingWidget" -> {
-                    FloatingWidgetService.hide(this)
-                    result.success(true)
-                }
-                "isFloatingWidgetShowing" -> {
-                    result.success(FloatingWidgetService.isShowing)
-                }
-                else -> {
-                    result.notImplemented()
+                    "hideFloatingWidget" -> {
+                        FloatingWidgetService.hide(this@MainActivity)
+                        result.success(true)
+                    }
+                    "isFloatingWidgetShowing" -> {
+                        result.success(FloatingWidgetService.isShowing)
+                    }
+                    "showRideRequest" -> {
+                        val rideJson = call.argument<String>("rideJson")
+                        if (!rideJson.isNullOrBlank()) {
+                            FloatingWidgetService.showRideRequest(this@MainActivity, rideJson)
+                        }
+                        result.success(true)
+                    }
+                    "hideRideRequest" -> {
+                        val requestId = call.argument<String>("requestId")
+                        FloatingWidgetService.hideRideRequest(this@MainActivity, requestId)
+                        result.success(true)
+                    }
+                    "isRideRequestShowing" -> {
+                        result.success(FloatingWidgetService.isRideRequestShowing)
+                    }
+                    "getInitialRideAction" -> {
+                        val pending = pendingOverlayRideAction
+                        pendingOverlayRideAction = null
+                        result.success(pending)
+                    }
+                    else -> {
+                        result.notImplemented()
+                    }
                 }
             }
+        }
+
+        FloatingWidgetService.rideActionListener = { action, rideJson ->
+            val payload = mapOf("action" to action, "rideJson" to rideJson)
+            val channel = floatingMethodChannel
+            if (channel != null) {
+                channel.invokeMethod("onOverlayRideAction", payload)
+            } else {
+                pendingOverlayRideAction = payload
+            }
+        }
+
+        pendingOverlayRideAction?.let { payload ->
+            floatingMethodChannel?.invokeMethod("onOverlayRideAction", payload)
+            pendingOverlayRideAction = null
         }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lk.ziggo.app/file_downloader").setMethodCallHandler { call, result ->
@@ -164,6 +204,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         extractAndQueueLocationIntent(intent)
+        extractAndQueueRideActionIntent(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -207,6 +248,27 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractAndQueueLocationIntent(intent)
+        extractAndQueueRideActionIntent(intent)
+    }
+
+    override fun onDestroy() {
+        FloatingWidgetService.rideActionListener = null
+        floatingMethodChannel = null
+        super.onDestroy()
+    }
+
+    private fun extractAndQueueRideActionIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(FloatingWidgetService.EXTRA_LAUNCH_RIDE_ACTION) ?: return
+        val rideJson = intent.getStringExtra(FloatingWidgetService.EXTRA_LAUNCH_RIDE_JSON) ?: return
+        intent.removeExtra(FloatingWidgetService.EXTRA_LAUNCH_RIDE_ACTION)
+        intent.removeExtra(FloatingWidgetService.EXTRA_LAUNCH_RIDE_JSON)
+        val payload = mapOf("action" to action, "rideJson" to rideJson)
+        val channel = floatingMethodChannel
+        if (channel != null) {
+            channel.invokeMethod("onOverlayRideAction", payload)
+        } else {
+            pendingOverlayRideAction = payload
+        }
     }
 
     private fun extractAndQueueLocationIntent(intent: Intent?) {

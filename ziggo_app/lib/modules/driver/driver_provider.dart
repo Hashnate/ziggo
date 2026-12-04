@@ -55,6 +55,11 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   Map<String, dynamic>? _pendingRequest;
   Map<String, dynamic>? get pendingRequest => _pendingRequest;
 
+  String? _requestErrorNotice;
+  String? get requestErrorNotice => _requestErrorNotice;
+  void clearRequestErrorNotice() => _requestErrorNotice = null;
+  int? _acceptingRequestId;
+
   // A ride of this driver's that the customer (or Ziggo) cancelled after it
   // was accepted: {booking_id, booking_ref, reason, cancelled_by}. The home
   // screen shows it once and clears it.
@@ -85,6 +90,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       );
 
   StreamSubscription<Position>? _locationSub;
+  StreamSubscription<Map<String, dynamic>>? _wsSub;
+  StreamSubscription<Map<String, dynamic>>? _declineSub;
   int _locationGen = 0;
   DateTime? _lastLocationPush;
   Timer? _profileTimer;
@@ -101,10 +108,60 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   DriverProvider() {
     _initLocation();
     _initKeepScreenOn();
+    _initExternalRideListeners();
     try {
       WidgetsBinding.instance.addObserver(this);
       _isForeground = (SchedulerBinding.instance.lifecycleState == AppLifecycleState.resumed);
     } catch (_) {}
+  }
+
+  void _initExternalRideListeners() {
+    unawaited(FloatingOverlayService.initRideActionHandler(_onOverlayRideAction));
+    _declineSub?.cancel();
+    _declineSub = FcmService.instance.onRideDeclined.listen((data) {
+      unawaited(_handleExternalDecline(data));
+    });
+  }
+
+  int _extractRequestId(Map<String, dynamic> data) {
+    final raw = data['booking_id'] ?? data['food_order_id'] ?? data['market_order_id'] ?? 0;
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw.toString()) ?? 0;
+  }
+
+  Future<void> _onOverlayRideAction(String action, Map<String, dynamic> request) async {
+    if (action == 'accept') {
+      await acceptExternalRequest(request);
+    } else if (action == 'decline') {
+      await _handleExternalDecline(request);
+    }
+  }
+
+  Future<bool> acceptExternalRequest(Map<String, dynamic> request) async {
+    final parsed = FcmService.instance.parseFcmData(request);
+    final id = _extractRequestId(parsed);
+    if (id <= 0) return false;
+    if (_acceptingRequestId == id) return true;
+    _pendingRequest = parsed;
+    final isFood = parsed['is_food'] == true;
+    final isMarket = parsed['is_market'] == true;
+    final ok = await acceptRide(id);
+    if (!ok) {
+      _requestErrorNotice = (isFood || isMarket)
+          ? 'Order already taken by another driver'
+          : 'Ride already taken by another driver';
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  Future<void> _handleExternalDecline(Map<String, dynamic> request) async {
+    final parsed = FcmService.instance.parseFcmData(request);
+    final id = _extractRequestId(parsed);
+    if (id <= 0) return;
+    _pendingRequest = parsed;
+    await declineRide(id);
   }
 
   Future<void> _initKeepScreenOn() async {
@@ -179,7 +236,9 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     _inDriverApp = true;
     _updateWakelock();
     _ws.connect(token);
-    _ws.events.listen(_onWsEvent);
+    await _wsSub?.cancel();
+    _wsSub = _ws.events.listen(_onWsEvent);
+    unawaited(FloatingOverlayService.initRideActionHandler(_onOverlayRideAction));
     unawaited(_pushLocationOnce());
     await Future.wait([
       loadProfile(),
@@ -285,6 +344,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       // lands a second later it replaces this rather than stacking.
       if (SchedulerBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         unawaited(FcmService.instance.showRideAlarmFromApp(data));
+        unawaited(FloatingOverlayService.showRideRequestOverlay(data));
       }
     } else if (event == 'booking_update' || event == 'destination_updated' || event == 'stop_arrived' || event == 'stop_departed') {
       loadActive();
@@ -371,6 +431,9 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> acceptRide(int bookingId) async {
+    if (bookingId <= 0) return false;
+    if (_acceptingRequestId == bookingId) return true;
+    _acceptingRequestId = bookingId;
     final pending = _pendingRequest;
     final isFood = pending != null && pending['is_food'] == true;
     final isMarket = pending != null && pending['is_market'] == true;
@@ -405,6 +468,10 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     } on DioException {
       notifyListeners();
       return false;
+    } finally {
+      if (_acceptingRequestId == bookingId) {
+        _acceptingRequestId = null;
+      }
     }
   }
 
@@ -978,13 +1045,21 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// for the first and the second didn't route, the offer was invisible. Now
   /// it's fetched on every open and resume — the way Uber's driver app does.
   Future<void> loadPendingRequest() async {
+    if (_acceptingRequestId != null) return;
     if (_activeFoodOrder != null || _activeMarketOrder != null) return;
     if (_queuedRide != null) return;
     if (_activeRide != null && _activeRide!['status'] != 'started') return;
     try {
       final resp = await ApiClient.instance.dio.get('/driver/pending-request');
+      if (_acceptingRequestId != null) return;
       final data = resp.data;
       if (data == null || data is! Map) {
+        if (_pendingRequest != null &&
+            _pendingRequest!['is_food'] != true &&
+            _pendingRequest!['is_market'] != true) {
+          _pendingRequest = null;
+          notifyListeners();
+        }
         if (_pendingRequest == null) {
           unawaited(FcmService.instance.cancelRideAlert());
         }
@@ -1162,6 +1237,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       _wakelockEnabled = false;
     } catch (_) {}
     _stopLocationStream();
+    _wsSub?.cancel();
+    _declineSub?.cancel();
     _positions.close();
     _profileTimer?.cancel();
     _ws.dispose();

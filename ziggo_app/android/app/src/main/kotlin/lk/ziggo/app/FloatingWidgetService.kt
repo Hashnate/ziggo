@@ -11,9 +11,10 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
-import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -21,6 +22,10 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.TextView
+import org.json.JSONObject
+import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.hypot
 
 class FloatingWidgetService : Service() {
@@ -28,12 +33,28 @@ class FloatingWidgetService : Service() {
     companion object {
         const val ACTION_SHOW = "lk.ziggo.app.ACTION_SHOW_FLOATING_WIDGET"
         const val ACTION_HIDE = "lk.ziggo.app.ACTION_HIDE_FLOATING_WIDGET"
+        const val ACTION_SHOW_RIDE_REQUEST = "lk.ziggo.app.ACTION_SHOW_RIDE_REQUEST"
+        const val ACTION_HIDE_RIDE_REQUEST = "lk.ziggo.app.ACTION_HIDE_RIDE_REQUEST"
+
+        const val EXTRA_RIDE_JSON = "ride_json"
+        const val EXTRA_REQUEST_ID = "request_id"
+        const val EXTRA_LAUNCH_RIDE_ACTION = "ziggo_launch_ride_action"
+        const val EXTRA_LAUNCH_RIDE_JSON = "ziggo_launch_ride_json"
+
         private const val NOTIFICATION_ID = 8891
+        private const val RIDE_ALARM_NOTIFICATION_ID = 7001
         private const val CHANNEL_ID = "ziggo_floating_overlay_v2"
 
         @Volatile
         var isShowing: Boolean = false
             private set
+
+        @Volatile
+        var isRideRequestShowing: Boolean = false
+            private set
+
+        @Volatile
+        var rideActionListener: ((action: String, rideJson: String) -> Unit)? = null
 
         fun show(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
@@ -42,32 +63,69 @@ class FloatingWidgetService : Service() {
             val intent = Intent(context, FloatingWidgetService::class.java).apply {
                 action = ACTION_SHOW
             }
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (e: Exception) {
-                try {
-                    context.startService(intent)
-                } catch (_: Exception) {}
-            }
+            startServiceCompat(context, intent)
         }
 
         fun hide(context: Context) {
             try {
                 val intent = Intent(context, FloatingWidgetService::class.java)
                 context.stopService(intent)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Ignore
+            }
+        }
+
+        fun showRideRequest(context: Context, rideJson: String) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                return
+            }
+            val intent = Intent(context, FloatingWidgetService::class.java).apply {
+                action = ACTION_SHOW_RIDE_REQUEST
+                putExtra(EXTRA_RIDE_JSON, rideJson)
+            }
+            startServiceCompat(context, intent)
+        }
+
+        fun hideRideRequest(context: Context, requestId: String? = null) {
+            if (!isRideRequestShowing) return
+            try {
+                val intent = Intent(context, FloatingWidgetService::class.java).apply {
+                    action = ACTION_HIDE_RIDE_REQUEST
+                    if (requestId != null) {
+                        putExtra(EXTRA_REQUEST_ID, requestId)
+                    }
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Ignore
+            }
+        }
+
+        private fun startServiceCompat(context: Context, intent: Intent) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
+                try {
+                    context.startService(intent)
+                } catch (_: Exception) {}
             }
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var floatingView: View? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+
+    private var rideRequestView: View? = null
+    private var rideLayoutParams: WindowManager.LayoutParams? = null
+    private var countdownRunnable: Runnable? = null
+    private var currentRequestId: String? = null
+    private var bubbleRequested: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,46 +140,87 @@ class FloatingWidgetService : Service() {
         val action = intent?.action ?: ACTION_SHOW
 
         if (action == ACTION_HIDE) {
+            bubbleRequested = false
+            removeRideRequestOverlay()
             removeFloatingWidget()
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-            } catch (_: Exception) {}
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (action == ACTION_SHOW) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                stopSelf()
+            bubbleRequested = true
+            startForegroundNotification()
+            if (!isRideRequestShowing) {
+                addOrUpdateFloatingWidget()
+            }
+            return START_STICKY
+        }
+
+        if (action == ACTION_SHOW_RIDE_REQUEST) {
+            val rideJson = intent?.getStringExtra(EXTRA_RIDE_JSON)
+            if (rideJson.isNullOrBlank()) {
                 return START_NOT_STICKY
             }
+            startForegroundNotification()
+            showRideRequestOverlay(rideJson)
+            return START_STICKY
+        }
 
-            try {
-                val notification = buildForegroundNotification()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
-            } catch (e: Exception) {
-                try {
-                    startForeground(NOTIFICATION_ID, buildForegroundNotification())
-                } catch (_: Exception) {}
+        if (action == ACTION_HIDE_RIDE_REQUEST) {
+            val reqId = intent?.getStringExtra(EXTRA_REQUEST_ID)
+            if (reqId == null || currentRequestId == null || reqId == currentRequestId) {
+                removeRideRequestOverlay()
+                restoreBubbleOrStop()
             }
-
-            addOrUpdateFloatingWidget()
+            return if (bubbleRequested) START_STICKY else START_NOT_STICKY
         }
 
         return START_STICKY
+    }
+
+    private fun startForegroundNotification() {
+        try {
+            val notification = buildForegroundNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            try {
+                startForeground(NOTIFICATION_ID, buildForegroundNotification())
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun restoreBubbleOrStop() {
+        if (bubbleRequested) {
+            addOrUpdateFloatingWidget()
+        } else {
+            stopForegroundCompat()
+            stopSelf()
+        }
     }
 
     private fun createNotificationChannel() {
@@ -131,7 +230,7 @@ class FloatingWidgetService : Service() {
                 "Ziggo Driver Overlay",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows floating shortcut when driver is online"
+                description = "Shows floating shortcut and incoming ride card when driver is online"
                 setShowBadge(false)
                 enableLights(false)
                 enableVibration(false)
@@ -181,6 +280,275 @@ class FloatingWidgetService : Service() {
         return builder.build()
     }
 
+    private fun overlayLayoutType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+    }
+
+    private fun showRideRequestOverlay(rideJson: String) {
+        val wm = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+            ?: windowManager
+            ?: return
+        windowManager = wm
+
+        val json = try {
+            JSONObject(rideJson)
+        } catch (_: Exception) {
+            return
+        }
+
+        removeRideRequestOverlay()
+        removeFloatingWidget()
+
+        val reqId = extractRequestId(json)
+        currentRequestId = reqId
+
+        val displayMetrics = resources.displayMetrics
+        val cardWidth = (displayMetrics.widthPixels * 0.94).toInt()
+        val topOffset = (24 * displayMetrics.density).toInt()
+
+        val params = WindowManager.LayoutParams(
+            cardWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayLayoutType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = topOffset
+        }
+        rideLayoutParams = params
+
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_ride_request, null)
+        rideRequestView = view
+
+        val tvBadge = view.findViewById<TextView>(R.id.ride_overlay_badge)
+        val tvCountdown = view.findViewById<TextView>(R.id.ride_overlay_countdown)
+        val tvOpenApp = view.findViewById<TextView>(R.id.ride_overlay_open_app)
+        val tvFare = view.findViewById<TextView>(R.id.ride_overlay_fare)
+        val tvEarnings = view.findViewById<TextView>(R.id.ride_overlay_earnings)
+        val tvMeta = view.findViewById<TextView>(R.id.ride_overlay_meta)
+        val tvPickup = view.findViewById<TextView>(R.id.ride_overlay_pickup)
+        val tvDrop = view.findViewById<TextView>(R.id.ride_overlay_drop)
+        val btnDecline = view.findViewById<TextView>(R.id.ride_overlay_btn_decline)
+        val btnAccept = view.findViewById<TextView>(R.id.ride_overlay_btn_accept)
+        val headerView = view.findViewById<View>(R.id.ride_overlay_header)
+
+        val isFood = isTruthy(json.opt("is_food"))
+        val isMarket = isTruthy(json.opt("is_market"))
+        val isFlash = isTruthy(json.opt("is_flash"))
+        val isB2b = isTruthy(json.opt("is_back_to_back"))
+
+        tvBadge.text = when {
+            isB2b -> "NEXT RIDE"
+            isMarket -> "MARKET DELIVERY"
+            isFood -> "FOOD DELIVERY"
+            isFlash -> "PARCEL DELIVERY"
+            else -> "NEW RIDE"
+        }
+
+        btnAccept.text = when {
+            isB2b -> "ACCEPT NEXT RIDE"
+            isMarket || isFood -> "ACCEPT ORDER"
+            isFlash -> "ACCEPT PARCEL"
+            else -> "ACCEPT RIDE"
+        }
+
+        val fareVal = json.optDouble("fare", 0.0).takeIf { !it.isNaN() } ?: 0.0
+        val earningsVal = json.optDouble("driver_earnings", fareVal).takeIf { !it.isNaN() } ?: fareVal
+        val displayAmount = if (fareVal > 0.0) fareVal else earningsVal
+        if (displayAmount > 0.0) {
+            tvFare.text = "Rs. ${formatAmount(displayAmount)}"
+            tvFare.visibility = View.VISIBLE
+        } else {
+            tvFare.visibility = View.GONE
+        }
+        if (earningsVal > 0.0 && fareVal > 0.0) {
+            tvEarnings.text = "You earn Rs. ${formatAmount(earningsVal)}"
+            tvEarnings.visibility = View.VISIBLE
+        } else {
+            tvEarnings.visibility = View.GONE
+        }
+
+        val distKm = json.optDouble("distance_km", 0.0).takeIf { !it.isNaN() } ?: 0.0
+        val durMin = json.optInt("duration_min", 0)
+        val paymentRaw = json.optString("payment_method", "cash").uppercase(Locale.US)
+        val paymentLabel = if (paymentRaw.startsWith("CARD")) "CARD" else paymentRaw
+        val metaParts = mutableListOf<String>()
+        if (distKm > 0.0) metaParts.add(String.format(Locale.US, "%.1f km", distKm))
+        if (durMin > 0) metaParts.add("$durMin min")
+        if (paymentLabel.isNotBlank()) metaParts.add(paymentLabel)
+        tvMeta.text = metaParts.joinToString(" • ")
+
+        val pickupText = listOf(
+            json.optString("restaurant_name", ""),
+            json.optString("vendor_name", ""),
+            json.optString("pickup_address", "")
+        ).firstOrNull { it.isNotBlank() && it != "null" } ?: "Pickup location"
+        val dropText = listOf(
+            json.optString("drop_address", ""),
+            json.optString("delivery_address", "")
+        ).firstOrNull { it.isNotBlank() && it != "null" } ?: "Drop-off location"
+
+        tvPickup.text = pickupText
+        tvDrop.text = dropText
+
+        var remainingSeconds = json.optInt("expires_in_seconds", 30).coerceAtLeast(5)
+        tvCountdown.text = "${remainingSeconds}s"
+
+        var actionHandled = false
+
+        val timerTask = object : Runnable {
+            override fun run() {
+                if (!isRideRequestShowing || actionHandled) return
+                remainingSeconds -= 1
+                if (remainingSeconds <= 0) {
+                    cancelRideAlarmNotification()
+                    removeRideRequestOverlay()
+                    restoreBubbleOrStop()
+                    return
+                }
+                tvCountdown.text = "${remainingSeconds}s"
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+        countdownRunnable = timerTask
+        mainHandler.postDelayed(timerTask, 1000L)
+
+        // Allow dragging the overlay vertically via its header
+        headerView?.setOnTouchListener(object : View.OnTouchListener {
+            private var initialY = 0
+            private var initialTouchY = 0f
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                val currentParams = rideLayoutParams ?: return false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialY = currentParams.y
+                        initialTouchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        val maxY = (displayMetrics.heightPixels * 0.65).toInt()
+                        currentParams.y = (initialY + dy).coerceIn(0, maxY)
+                        try {
+                            if (view.isAttachedToWindow) {
+                                wm.updateViewLayout(view, currentParams)
+                            }
+                        } catch (_: Exception) {}
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        tvOpenApp.setOnClickListener {
+            if (actionHandled) return@setOnClickListener
+            actionHandled = true
+            removeRideRequestOverlay()
+            openApp()
+        }
+
+        btnDecline.setOnClickListener {
+            if (actionHandled) return@setOnClickListener
+            actionHandled = true
+            cancelRideAlarmNotification()
+            removeRideRequestOverlay()
+            restoreBubbleOrStop()
+            val listener = rideActionListener
+            if (listener != null) {
+                mainHandler.post { listener.invoke("decline", rideJson) }
+            }
+        }
+
+        btnAccept.setOnClickListener {
+            if (actionHandled) return@setOnClickListener
+            actionHandled = true
+            cancelRideAlarmNotification()
+            removeRideRequestOverlay()
+            val listener = rideActionListener
+            if (listener != null) {
+                mainHandler.post { listener.invoke("accept", rideJson) }
+                openApp()
+            } else {
+                openApp(rideAction = "accept", rideJson = rideJson)
+            }
+        }
+
+        try {
+            wm.addView(view, params)
+            isRideRequestShowing = true
+        } catch (_: Exception) {
+            isRideRequestShowing = false
+            countdownRunnable?.let { mainHandler.removeCallbacks(it) }
+            countdownRunnable = null
+            rideRequestView = null
+            currentRequestId = null
+        }
+    }
+
+    private fun removeRideRequestOverlay() {
+        countdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        countdownRunnable = null
+        currentRequestId = null
+        isRideRequestShowing = false
+        val wm = windowManager ?: return
+        val view = rideRequestView ?: return
+        try {
+            if (view.isAttachedToWindow) {
+                wm.removeView(view)
+            }
+        } catch (_: Exception) {
+            // ignore
+        } finally {
+            rideRequestView = null
+            rideLayoutParams = null
+        }
+    }
+
+    private fun cancelRideAlarmNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(RIDE_ALARM_NOTIFICATION_ID)
+        } catch (_: Exception) {}
+    }
+
+    private fun extractRequestId(json: JSONObject): String? {
+        for (key in arrayOf("booking_id", "food_order_id", "market_order_id")) {
+            val v = json.opt(key)
+            if (v != null && v != JSONObject.NULL) {
+                val s = v.toString()
+                if (s.isNotBlank() && s != "0") return s
+            }
+        }
+        return null
+    }
+
+    private fun isTruthy(v: Any?): Boolean {
+        if (v == null || v == JSONObject.NULL) return false
+        if (v is Boolean) return v
+        val s = v.toString().lowercase(Locale.US)
+        return s == "true" || s == "1"
+    }
+
+    private fun formatAmount(value: Double): String {
+        return try {
+            NumberFormat.getNumberInstance(Locale.US).apply {
+                maximumFractionDigits = 0
+                minimumFractionDigits = 0
+            }.format(Math.round(value))
+        } catch (_: Exception) {
+            value.toInt().toString()
+        }
+    }
+
     private fun addOrUpdateFloatingWidget() {
         val wm = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
             ?: windowManager
@@ -203,17 +571,10 @@ class FloatingWidgetService : Service() {
         val displayMetrics = resources.displayMetrics
         val screenHeight = displayMetrics.heightPixels
 
-        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            layoutType,
+            overlayLayoutType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -261,7 +622,7 @@ class FloatingWidgetService : Service() {
                             if (view.isAttachedToWindow) {
                                 wm.updateViewLayout(view, currentParams)
                             }
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
                             // ignore
                         }
                         return true
@@ -292,7 +653,7 @@ class FloatingWidgetService : Service() {
         try {
             wm.addView(view, params)
             isShowing = true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             isShowing = false
         }
     }
@@ -329,7 +690,7 @@ class FloatingWidgetService : Service() {
                     if (view.isAttachedToWindow) {
                         wm.updateViewLayout(view, params)
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     // ignore
                 }
             }
@@ -337,20 +698,23 @@ class FloatingWidgetService : Service() {
         animator.start()
     }
 
-    private fun openApp() {
+    private fun openApp(rideAction: String? = null, rideJson: String? = null) {
         try {
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            val launchIntent = (packageManager.getLaunchIntentForPackage(packageName)
+                ?: Intent(this, MainActivity::class.java)).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                 )
-            } ?: Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (rideAction != null && rideJson != null) {
+                    putExtra(EXTRA_LAUNCH_RIDE_ACTION, rideAction)
+                    putExtra(EXTRA_LAUNCH_RIDE_JSON, rideJson)
+                }
             }
             startActivity(launchIntent)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // ignore
         }
     }
@@ -362,7 +726,7 @@ class FloatingWidgetService : Service() {
             if (view.isAttachedToWindow) {
                 wm.removeView(view)
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // ignore
         } finally {
             floatingView = null
@@ -371,15 +735,9 @@ class FloatingWidgetService : Service() {
     }
 
     override fun onDestroy() {
+        removeRideRequestOverlay()
         removeFloatingWidget()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-        } catch (_: Exception) {}
+        stopForegroundCompat()
         super.onDestroy()
     }
 }

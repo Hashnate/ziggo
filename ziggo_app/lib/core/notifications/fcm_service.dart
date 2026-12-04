@@ -36,6 +36,8 @@ import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:audioplayers/audioplayers.dart';
 
 import '../network/api_client.dart';
+import '../services/floating_overlay_service.dart';
+import '../storage/token_storage.dart';
 import 'notification_router.dart';
 import '../utils/amount_format.dart';
 
@@ -72,6 +74,61 @@ Future<void> _bgLog(String message) async {
     final req = await client.postUrl(Uri.parse('https://ziggo.lk/api/v1/public/log'));
     req.headers.contentType = ContentType.json;
     req.write(jsonEncode({'message': message}));
+    await (await req.close()).drain<void>();
+    client.close();
+  } catch (_) {}
+}
+
+const String _rideActionAccept = 'accept_ride';
+const String _rideActionDecline = 'decline_ride';
+
+@pragma('vm:entry-point')
+Future<void> notificationTapBackground(NotificationResponse response) async {
+  if (response.actionId == _rideActionDecline) {
+    try {
+      await _stopAlarmAudio();
+    } catch (_) {}
+    try {
+      final local = FlutterLocalNotificationsPlugin();
+      const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
+      await local.initialize(const InitializationSettings(android: androidInit));
+      await local.cancel(_rideAlertNotificationId);
+    } catch (_) {}
+    final payload = response.payload;
+    if (payload != null && payload.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(payload);
+        if (decoded is Map) {
+          final map = Map<String, dynamic>.from(decoded);
+          await _declineRideInBackground(map);
+        }
+      } catch (_) {}
+    }
+  }
+}
+
+Future<void> _declineRideInBackground(Map<String, dynamic> data) async {
+  try {
+    final token = await TokenStorage.getToken();
+    if (token == null || token.isEmpty) return;
+    final isFood = data['is_food'] == true || data['is_food'] == 'true';
+    final isMarket = data['is_market'] == true || data['is_market'] == 'true';
+    final rawId = isFood
+        ? data['food_order_id']
+        : isMarket
+            ? data['market_order_id']
+            : data['booking_id'];
+    final id = int.tryParse(rawId?.toString() ?? '');
+    if (id == null || id <= 0) return;
+    final path = isFood
+        ? '/food/orders/$id/decline'
+        : isMarket
+            ? '/market/orders/$id/decline'
+            : '/bookings/$id/decline';
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    final req = await client.postUrl(Uri.parse('${ApiConfig.baseUrl}$path'));
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    req.headers.contentType = ContentType.json;
     await (await req.close()).drain<void>();
     client.close();
   } catch (_) {}
@@ -347,6 +404,20 @@ Future<void> showRideAlarm(
       int.tryParse(data['expires_in_seconds']?.toString() ?? '') ?? 30;
   unawaited(_playAlarmAudio(timeoutSeconds));
   final vibrationPattern = Int64List.fromList([0, 1000, 500, 1000, 500, 1000]);
+  const androidActions = <AndroidNotificationAction>[
+    AndroidNotificationAction(
+      _rideActionAccept,
+      'ACCEPT',
+      showsUserInterface: true,
+      cancelNotification: true,
+    ),
+    AndroidNotificationAction(
+      _rideActionDecline,
+      'DECLINE',
+      showsUserInterface: false,
+      cancelNotification: true,
+    ),
+  ];
 
   try {
     await plugin.show(
@@ -374,6 +445,7 @@ Future<void> showRideAlarm(
           autoCancel: false,
           timeoutAfter: timeoutSeconds * 1000, // matches expires_in_seconds: 30 from backend
           visibility: NotificationVisibility.public,
+          actions: androidActions,
         ),
       ),
       payload: jsonEncode(data),
@@ -403,6 +475,7 @@ Future<void> showRideAlarm(
             autoCancel: false,
             timeoutAfter: timeoutSeconds * 1000,
             visibility: NotificationVisibility.public,
+            actions: androidActions,
           ),
         ),
         payload: jsonEncode(data),
@@ -456,23 +529,16 @@ class FcmService {
       );
       await _local.initialize(
         const InitializationSettings(android: androidInit, iOS: iosInit),
-        onDidReceiveNotificationResponse: (NotificationResponse response) {
-          unawaited(cancelRideAlert());
-          final payload = response.payload;
-          if (payload != null && payload.isNotEmpty) {
-            try {
-              final decoded = jsonDecode(payload);
-              if (decoded is Map<String, dynamic>) {
-                _handleNotificationDataClick(decoded);
-                return;
-              }
-            } catch (e) {
-              if (kDebugMode) debugPrint('[fcm] local notif payload decode error: $e');
-            }
-          }
-          _handleNotificationDataClick({'event': 'broadcast_message'});
-        },
+        onDidReceiveNotificationResponse: _handleLocalNotificationResponse,
+        onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
       );
+
+      final launchDetails = await _local.getNotificationAppLaunchDetails();
+      if (launchDetails != null &&
+          launchDetails.didNotificationLaunchApp &&
+          launchDetails.notificationResponse != null) {
+        _handleLocalNotificationResponse(launchDetails.notificationResponse!);
+      }
 
       // 2. Register the Android channels.
       //    Idempotent — calling create on an existing channel is a no-op.
@@ -542,10 +608,10 @@ class FcmService {
           case Event.actionCallAccept:
             unawaited(cancelRideAlert());
             final extra = callEvent.body?['extra'];
-            if (extra is Map<String, dynamic>) {
-              _handleNotificationDataClick(extra);
-            } else if (extra is Map) {
-              _handleNotificationDataClick(Map<String, dynamic>.from(extra));
+            if (extra is Map) {
+              final map = Map<String, dynamic>.from(extra);
+              map['_auto_action'] = 'accept';
+              _handleNotificationDataClick(map);
             }
             break;
           case Event.actionCallDecline:
@@ -620,6 +686,9 @@ class FcmService {
   final StreamController<Map<String, dynamic>> _foregroundEventsController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get onForegroundEvent => _foregroundEventsController.stream;
 
+  final StreamController<Map<String, dynamic>> _rideDeclinedController = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get onRideDeclined => _rideDeclinedController.stream;
+
   RemoteMessage? consumePendingClick() {
     final msg = _pendingClick;
     _pendingClick = null;
@@ -630,6 +699,37 @@ class FcmService {
     final d = _pendingDataClick;
     _pendingDataClick = null;
     return d;
+  }
+
+  void _handleLocalNotificationResponse(NotificationResponse response) {
+    unawaited(cancelRideAlert());
+    final payload = response.payload;
+    Map<String, dynamic>? decoded;
+    if (payload != null && payload.isNotEmpty) {
+      try {
+        final raw = jsonDecode(payload);
+        if (raw is Map) {
+          decoded = Map<String, dynamic>.from(raw);
+        }
+      } catch (e) {
+        if (kDebugMode) debugPrint('[fcm] local notif payload decode error: $e');
+      }
+    }
+    if (response.actionId == _rideActionDecline) {
+      if (decoded != null) {
+        _rideDeclinedController.add(decoded);
+        unawaited(_declineRideInBackground(decoded));
+      }
+      return;
+    }
+    if (decoded != null) {
+      if (response.actionId == _rideActionAccept) {
+        decoded['_auto_action'] = 'accept';
+      }
+      _handleNotificationDataClick(decoded);
+      return;
+    }
+    _handleNotificationDataClick({'event': 'broadcast_message'});
   }
 
   void _handleNotificationClick(RemoteMessage message) {
@@ -922,9 +1022,34 @@ class FcmService {
       return;
     }
     try {
-      final title = (data['title'] ?? 'Incoming Ride Request').toString();
-      final body = (data['body'] ?? 'Tap to view and accept the ride').toString();
-      await showRideAlarm(_local, title, body, data);
+      final isFood = data['is_food'] == true || data['is_food'] == 'true';
+      final isMarket = data['is_market'] == true || data['is_market'] == 'true';
+      final defaultTitle = (isFood || isMarket)
+          ? 'New delivery request'
+          : 'New ride request';
+      final title = (data['title']?.toString().isNotEmpty == true)
+          ? data['title'].toString()
+          : defaultTitle;
+      String defaultBody = 'Tap to view and accept';
+      final fareVal = (data['fare'] as num?)?.toDouble();
+      final pickup = (data['restaurant_name'] ?? data['vendor_name'] ?? data['pickup_address'] ?? '').toString();
+      final drop = (data['drop_address'] ?? data['delivery_address'] ?? '').toString();
+      final summaryBits = <String>[
+        if (fareVal != null && fareVal > 0) 'Rs. ${formatAmount(fareVal)}',
+        if (pickup.isNotEmpty) pickup.split(',').first.trim(),
+        if (drop.isNotEmpty) drop.split(',').first.trim(),
+      ];
+      if (summaryBits.isNotEmpty) {
+        defaultBody = summaryBits.join(' • ');
+      }
+      final body = (data['body']?.toString().isNotEmpty == true)
+          ? data['body'].toString()
+          : defaultBody;
+      final alarmData = <String, dynamic>{
+        'event': 'new_ride_request',
+        ...data,
+      };
+      await showRideAlarm(_local, title, body, alarmData);
       unawaited(_logToServer('[fcm] app-side alarm shown booking_id=${data['booking_id']}'));
     } catch (e) {
       if (kDebugMode) debugPrint('[fcm] showRideAlarmFromApp failed: $e');
@@ -940,6 +1065,9 @@ class FcmService {
     } catch (_) {}
     try {
       await FlutterCallkitIncoming.endAllCalls();
+    } catch (_) {}
+    try {
+      await FloatingOverlayService.hideRideRequestOverlay();
     } catch (_) {}
   }
 
@@ -978,5 +1106,7 @@ class FcmService {
     await _foregroundSub?.cancel();
     await _tokenSub?.cancel();
     await _clickController.close();
+    await _foregroundEventsController.close();
+    await _rideDeclinedController.close();
   }
 }

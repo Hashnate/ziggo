@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -32,6 +34,7 @@ class NotificationRouter {
     if (navContext == null) return;
 
     final auth = navContext.read<AuthProvider>();
+    if (auth.status != AuthStatus.authenticated) return;
     final role = auth.role ?? 'customer';
 
     final event = (data['event'] ?? data['type'] ?? '').toString();
@@ -54,9 +57,15 @@ class NotificationRouter {
           (data.containsKey('pickup_lat') && data.containsKey('fare')));
 
       if (isRequestEvent) {
+        final autoAction = data['_auto_action']?.toString();
         final parsed = FcmService.instance.parseFcmData(data);
+        parsed.remove('_auto_action');
         rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
-        navContext.read<DriverProvider>().setPendingRequest(parsed);
+        if (autoAction == 'accept') {
+          unawaited(navContext.read<DriverProvider>().acceptExternalRequest(parsed));
+        } else {
+          navContext.read<DriverProvider>().setPendingRequest(parsed);
+        }
         return;
       }
 

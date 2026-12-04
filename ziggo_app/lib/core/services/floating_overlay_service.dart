@@ -1,10 +1,19 @@
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+typedef OverlayRideActionHandler = Future<void> Function(
+  String action,
+  Map<String, dynamic> request,
+);
+
 class FloatingOverlayService {
   static const MethodChannel _channel = MethodChannel('lk.ziggo.app/floating_widget');
   static const String _prefKey = 'driver_floating_widget_enabled';
+
+  static OverlayRideActionHandler? _rideActionHandler;
+  static bool _channelHandlerRegistered = false;
 
   /// Returns true if floating overlays are supported on this platform (Android only).
   static bool get isSupported => Platform.isAndroid;
@@ -79,5 +88,61 @@ class FloatingOverlayService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Show an interactive incoming ride/delivery offer card over other apps.
+  static Future<void> showRideRequestOverlay(Map<String, dynamic> request) async {
+    if (!isSupported) return;
+    final enabled = await isEnabled();
+    if (!enabled) return;
+    try {
+      await _channel.invokeMethod('showRideRequest', {
+        'rideJson': jsonEncode(request),
+      });
+    } catch (_) {}
+  }
+
+  /// Dismiss the incoming ride offer overlay if it is showing.
+  static Future<void> hideRideRequestOverlay({String? requestId}) async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod('hideRideRequest', {
+        if (requestId != null) 'requestId': requestId,
+      });
+    } catch (_) {}
+  }
+
+  /// Register a handler for Accept/Decline actions tapped directly on the native overlay.
+  static Future<void> initRideActionHandler(OverlayRideActionHandler handler) async {
+    _rideActionHandler = handler;
+    if (!isSupported) return;
+    if (!_channelHandlerRegistered) {
+      _channelHandlerRegistered = true;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onOverlayRideAction') {
+          await _dispatchRawAction(call.arguments);
+        }
+      });
+    }
+    try {
+      final initial = await _channel.invokeMethod<dynamic>('getInitialRideAction');
+      if (initial != null) {
+        await _dispatchRawAction(initial);
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _dispatchRawAction(dynamic args) async {
+    final handler = _rideActionHandler;
+    if (handler == null || args is! Map) return;
+    final action = args['action']?.toString();
+    final rideJson = args['rideJson']?.toString();
+    if (action == null || rideJson == null || rideJson.isEmpty) return;
+    try {
+      final decoded = jsonDecode(rideJson);
+      if (decoded is Map) {
+        await handler(action, Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
   }
 }
