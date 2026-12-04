@@ -61,7 +61,7 @@
                     <div class="p-6">
                         <div class="flex items-center justify-between mb-3">
                             <h4 class="font-black text-ziggo-accent uppercase tracking-widest text-xs">{{ cat.name }}</h4>
-                            <button onclick='openEditCategoryModal({{ cat.id }}, {{ cat.name | tojson | safe }}, {{ cat.display_order }})' class="text-gray-400 hover:text-ziggo text-xs"><i class="fas fa-edit"></i> Edit</button>
+                            <button onclick='openEditCategoryModal({{ cat.id }}, {{ cat.name | tojson | safe }}, {{ cat.display_order | tojson }})' class="text-gray-400 hover:text-ziggo text-xs"><i class="fas fa-edit"></i> Edit</button>
                         </div>
 
                         {% set cat_items = items | selectattr('category_id', 'equalto', cat.id) | list %}
@@ -95,7 +95,7 @@
                                                 Rs.{{ "{:,.0f}".format(it.price) }}
                                             {% endif %}
                                         </span>
-                                        <button type="button" onclick='openEditItemModal({{ it.id }}, {{ it.name | tojson | safe }}, {{ (it.description or "") | tojson | safe }}, {{ it.price }}, {{ it.category_id }}, {{ (it.image_url or "") | tojson | safe }}, {{ "true" if it.is_veg else "false" }}, {{ it.prep_time_min }}, {{ "true" if it.has_portions else "false" }}, {{ it.price_half or 0 }}, {{ it.packing_charge or 0 }})' class="bg-white shadow-sm border border-gray-200 text-ziggo px-3 py-1.5 rounded-lg text-xs font-bold transition-all hover:bg-gray-50 flex items-center gap-1.5" title="Edit Item">
+                                        <button type="button" onclick='openEditItemModal({{ it.id }}, {{ it.name | tojson | safe }}, {{ (it.description or "") | tojson | safe }}, {{ it.price }}, {{ it.category_id | tojson }}, {{ (it.image_url or "") | tojson | safe }}, {{ "true" if it.is_veg else "false" }}, {{ it.prep_time_min | tojson }}, {{ "true" if it.has_portions else "false" }}, {{ it.price_half or 0 }}, {{ it.packing_charge or 0 }})' class="bg-white shadow-sm border border-gray-200 text-ziggo px-3 py-1.5 rounded-lg text-xs font-bold transition-all hover:bg-gray-50 flex items-center gap-1.5" title="Edit Item">
                                             <i class="fas fa-edit"></i> Edit
                                         </button>
                                         {% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
@@ -398,7 +398,7 @@ function openEditItemModal(id, name, desc, price, cat_id, image, is_veg, prep_ti
         imgDiv.classList.add('hidden');
     }
     document.getElementById('editItemVeg').checked = is_veg;
-    document.getElementById('editItemPrep').value = prep_time;
+    document.getElementById('editItemPrep').value = prep_time || 15;
     
     const hasPortionsCheckbox = document.getElementById('editItemHasPortions');
     hasPortionsCheckbox.checked = has_portions;
