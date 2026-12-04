@@ -9,7 +9,7 @@
         <div class="flex items-center gap-2">
             <div class="stat-icon bg-blue-100 text-ziggo text-base"><i class="fas fa-bell"></i></div>
             <div>
-                <p class="text-[10px] text-ziggo-faint uppercase font-bold">Total</p>
+                <p class="text-[10px] text-ziggo-faint uppercase font-bold">{{ 'Today' if period == 'today' else 'Total' }}</p>
                 <p class="text-xl font-black text-ziggo-ink">{{ total_notifications|num }}</p>
             </div>
         </div>
@@ -36,12 +36,21 @@
 <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
     <div class="p-5 border-b border-gray-100 flex items-center justify-between">
         <h3 class="font-black text-ziggo-ink">Latest notifications <span class="text-xs font-bold text-gray-400 bg-gray-50 px-2.5 py-1 rounded-lg ml-2">Showing {{ start_idx }}-{{ end_idx }} of {{ total_notifications|num }}</span></h3>
-        <select id="typeFilter" class="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-ziggo">
-            <option value="">All types</option>
-            {% for label in by_type.keys() %}
-            <option value="{{ label }}" {% if label == selected_type %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
+        <div class="flex items-center gap-2">
+            <div class="inline-flex p-1 rounded-xl border border-gray-200 bg-gray-50 text-sm font-bold">
+                <a href="/admin/notifications?page=1&notification_type={{ selected_type }}" class="px-3 py-1 rounded-lg transition {% if period != 'today' %}bg-white text-ziggo shadow-sm{% else %}text-gray-500 hover:text-ziggo{% endif %}">All time</a>
+                <a href="/admin/notifications?page=1&notification_type={{ selected_type }}&period=today" class="px-3 py-1 rounded-lg transition {% if period == 'today' %}bg-white text-ziggo shadow-sm{% else %}text-gray-500 hover:text-ziggo{% endif %}">Today</a>
+            </div>
+            <select id="typeFilter" class="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-ziggo">
+                <option value="">All types</option>
+                {% for label in by_type.keys() %}
+                <option value="{{ label }}" {% if label == selected_type %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+                {% if selected_type and selected_type not in by_type %}
+                <option value="{{ selected_type }}" selected>{{ selected_type }}</option>
+                {% endif %}
+            </select>
+        </div>
     </div>
     <div class="overflow-x-auto">
         <table class="w-full text-left" id="notifTable">
@@ -86,7 +95,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="6" class="px-6 py-10 text-center text-gray-400">No notifications yet</td></tr>
+                <tr><td colspan="6" class="px-6 py-10 text-center text-gray-400">{{ 'No notifications today' if period == 'today' else 'No notifications yet' }}</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -102,7 +111,7 @@
         </p>
         <div class="flex items-center gap-1.5">
             {% if page > 1 %}
-                <a href="/admin/notifications?page={{ page - 1 }}&notification_type={{ selected_type }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
+                <a href="/admin/notifications?page={{ page - 1 }}&notification_type={{ selected_type }}&period={{ period }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
             {% else %}
                 <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Previous</span>
             {% endif %}
@@ -111,12 +120,12 @@
                 {% if p == page %}
                     <span class="px-3 py-1.5 rounded-lg bg-ziggo text-white text-xs font-black">{{ p }}</span>
                 {% else %}
-                    <a href="/admin/notifications?page={{ p }}&notification_type={{ selected_type }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
+                    <a href="/admin/notifications?page={{ p }}&notification_type={{ selected_type }}&period={{ period }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
                 {% endif %}
             {% endfor %}
 
             {% if page < total_pages %}
-                <a href="/admin/notifications?page={{ page + 1 }}&notification_type={{ selected_type }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
+                <a href="/admin/notifications?page={{ page + 1 }}&notification_type={{ selected_type }}&period={{ period }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
             {% else %}
                 <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Next</span>
             {% endif %}
@@ -128,7 +137,7 @@
 <script>
     document.getElementById('typeFilter').addEventListener('change', (e) => {
         const v = e.target.value;
-        window.location.href = `/admin/notifications?page=1&notification_type=${v}`;
+        window.location.href = `/admin/notifications?page=1&notification_type=${encodeURIComponent(v)}&period={{ period }}`;
     });
 </script>
 {% endblock %}

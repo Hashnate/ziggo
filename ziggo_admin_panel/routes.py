@@ -3401,6 +3401,7 @@ async def admin_notifications(
     request: Request,
     page: int = 1,
     notification_type: str = "",
+    period: str = "",
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
@@ -3408,9 +3409,17 @@ async def admin_notifications(
     limit = 50
     offset = (page - 1) * limit
 
+    # "today" = the current Sri Lanka calendar day; it also narrows the stat cards.
+    if period != "today":
+        period = ""
+    date_filters = []
+    if period == "today":
+        day_start, day_end = colombo_today_utc_bounds()
+        date_filters = [Notification.created_at >= day_start, Notification.created_at < day_end]
+
     # Build query
-    stmt = select(Notification)
-    count_stmt = select(func.count(Notification.id))
+    stmt = select(Notification).where(*date_filters)
+    count_stmt = select(func.count(Notification.id)).where(*date_filters)
 
     if notification_type:
         if notification_type == "other":
@@ -3435,15 +3444,15 @@ async def admin_notifications(
     )
     notifications = q.scalars().all()
 
-    # Unread count (global)
+    # Unread count (all types)
     unread_q = await db.execute(
-        select(func.count(Notification.id)).where(Notification.is_read == False)
+        select(func.count(Notification.id)).where(Notification.is_read == False, *date_filters)  # noqa: E712
     )
     unread_count = unread_q.scalar() or 0
 
-    # Group counts by type (global)
+    # Group counts by type
     type_q = await db.execute(
-        select(Notification.type, func.count(Notification.id)).group_by(Notification.type)
+        select(Notification.type, func.count(Notification.id)).where(*date_filters).group_by(Notification.type)
     )
     by_type = {row[0] or "other": row[1] for row in type_q.all()}
 
@@ -3466,6 +3475,7 @@ async def admin_notifications(
             "end_idx": end_idx,
             "page_range": page_range,
             "selected_type": notification_type,
+            "period": period,
         },
     )
 
