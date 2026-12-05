@@ -499,6 +499,8 @@ def _format(event: str, payload: dict) -> tuple[str, str]:
         if status == "cancelled":
             reason = payload.get("reason")
             cancelled_by = payload.get("cancelled_by")
+            if reason == "search_timeout":
+                return ("", "")
             if cancelled_by == "customer":
                 if reason:
                     return ("Ride Cancelled by Customer", f"Reason: {reason}")

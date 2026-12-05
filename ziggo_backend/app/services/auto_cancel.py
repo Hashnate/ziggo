@@ -302,6 +302,7 @@ async def _run_once() -> None:
                         c.user_id,
                         "booking_update",
                         {"booking_id": b.id, "status": "cancelled", "reason": "search_timeout"},
+                        fcm=False,
                     )
                     db.add(
                         Notification(

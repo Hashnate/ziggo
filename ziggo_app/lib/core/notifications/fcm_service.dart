@@ -1127,6 +1127,11 @@ class FcmService {
     // Emit event so providers can listen to push notifications and refresh state
     _foregroundEventsController.add(message.data);
 
+    // On iOS, setForegroundNotificationPresentationOptions(alert: true, sound: true)
+    // already renders notifications with an APNs alert payload; calling _local.show
+    // here too duplicates every notification in the foreground.
+    if (Platform.isIOS && notif != null) return;
+
     // Cancel alerts should play the standard single notification sound rather than
     // repeating the 3-chime food alert.
     final isFoodOrMarket = (message.data['is_food'] == 'true' ||

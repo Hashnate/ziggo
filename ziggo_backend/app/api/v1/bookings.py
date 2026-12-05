@@ -2502,7 +2502,12 @@ async def update_booking_status(
                     reason=b.cancellation_reason,
                     cancelled_by=b.cancelled_by,
                 )
-            await manager.send(c.user_id, "booking_update", customer_payload)
+            await manager.send(
+                c.user_id,
+                "booking_update",
+                customer_payload,
+                fcm=not (b.status == BookingStatus.CANCELLED and b.cancelled_by == "customer"),
+            )
             if b.status == BookingStatus.CANCELLED:
                 if b.cancelled_by != "customer":
                     by_driver = b.cancelled_by == "driver"
@@ -2578,6 +2583,7 @@ async def update_booking_status(
                     "cancelled_by": b.cancelled_by,
                     "booking_ref": b.booking_ref,
                 },
+                fcm=not (b.status == BookingStatus.CANCELLED and b.cancelled_by == "driver"),
             )
             if b.status == BookingStatus.COMPLETED:
                 queued_q = await db.execute(

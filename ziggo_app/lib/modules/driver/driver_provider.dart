@@ -440,14 +440,6 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
               cancelledBy: data['cancelled_by'],
             );
           }
-          final reason = data['reason']?.toString();
-          if (SchedulerBinding.instance.lifecycleState != AppLifecycleState.resumed && reason != null && reason.isNotEmpty) {
-            unawaited(FcmService.instance.showChatNotification(
-              data['cancelled_by'] == 'customer' ? 'Ride Cancelled by Customer' : 'Ride Cancelled',
-              'Reason: $reason',
-              data: data,
-            ));
-          }
         }
       }
     } else if (event == 'booking_cancelled') {
@@ -462,14 +454,6 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
           _pendingRequest = null;
           notifyListeners();
         }
-      }
-      final reason = data['reason']?.toString();
-      if (SchedulerBinding.instance.lifecycleState != AppLifecycleState.resumed && reason != null && reason.isNotEmpty) {
-        unawaited(FcmService.instance.showChatNotification(
-          'Ride Cancelled by Customer',
-          'Reason: $reason',
-          data: data,
-        ));
       }
     } else if (event == 'order_update') {
       loadActiveFoodOrder();

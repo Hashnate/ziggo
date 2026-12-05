@@ -29,7 +29,7 @@ class WSManager:
             if not self._connections[user_id]:
                 self._connections.pop(user_id, None)
 
-    async def send(self, user_id: int, event: str, payload: dict) -> dict:
+    async def send(self, user_id: int, event: str, payload: dict, *, fcm: bool = True) -> dict:
         async with self._lock:
             targets = list(self._connections.get(user_id, ()))
         msg = json.dumps({"event": event, "data": payload}, default=str)
@@ -47,12 +47,13 @@ class WSManager:
         # (app killed, phone asleep, carrier NAT closed the socket). Safe
         # no-op when Firebase isn't configured.
         fcm_dispatched = False
-        try:
-            from . import fcm_service
-            fcm_service.fire_and_forget(user_id, event, payload)
-            fcm_dispatched = True
-        except Exception:
-            pass
+        if fcm:
+            try:
+                from . import fcm_service
+                fcm_service.fire_and_forget(user_id, event, payload)
+                fcm_dispatched = True
+            except Exception:
+                pass
 
         return {
             "sockets": len(targets),
