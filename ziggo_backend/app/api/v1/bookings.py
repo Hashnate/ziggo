@@ -1841,7 +1841,7 @@ async def decline_booking(
     try:
         from ...models import BookingDispatchLog
         now_utc = datetime.now(timezone.utc)
-        await db.execute(
+        res = await db.execute(
             update(BookingDispatchLog)
             .where(
                 BookingDispatchLog.booking_id == booking_id,
@@ -1849,9 +1849,27 @@ async def decline_booking(
             )
             .values(status="declined", responded_at=now_utc)
         )
+        if not res.rowcount:
+            db.add(
+                BookingDispatchLog(
+                    booking_id=booking_id,
+                    driver_id=driver.id,
+                    was_alerted=True,
+                    status="declined",
+                    responded_at=now_utc,
+                )
+            )
         await db.commit()
     except Exception as e:
         print(f"[dispatch-log] failed to update declined dispatch log: {e}")
+
+    # Silently stop any ringing alarm / notification / overlay across this
+    # driver's background isolates and devices without affecting other drivers.
+    await manager.send(
+        user.id,
+        "ride_taken",
+        {"booking_id": b.id, "booking_ref": b.booking_ref},
+    )
 
     return {"ok": True, "status": b.status.value}
 

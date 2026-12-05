@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
 
     private var floatingMethodChannel: MethodChannel? = null
     private var pendingOverlayRideAction: Map<String, String>? = null
+    private var dartOverlayListenerReady: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -119,6 +120,7 @@ class MainActivity : FlutterActivity() {
                         result.success(FloatingWidgetService.isRideRequestShowing)
                     }
                     "getInitialRideAction" -> {
+                        dartOverlayListenerReady = true
                         val pending = pendingOverlayRideAction
                         pendingOverlayRideAction = null
                         result.success(pending)
@@ -133,16 +135,11 @@ class MainActivity : FlutterActivity() {
         FloatingWidgetService.rideActionListener = { action, rideJson ->
             val payload = mapOf("action" to action, "rideJson" to rideJson)
             val channel = floatingMethodChannel
-            if (channel != null) {
+            if (dartOverlayListenerReady && channel != null && !isFinishing && !isDestroyed) {
                 channel.invokeMethod("onOverlayRideAction", payload)
             } else {
                 pendingOverlayRideAction = payload
             }
-        }
-
-        pendingOverlayRideAction?.let { payload ->
-            floatingMethodChannel?.invokeMethod("onOverlayRideAction", payload)
-            pendingOverlayRideAction = null
         }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lk.ziggo.app/file_downloader").setMethodCallHandler { call, result ->
@@ -254,6 +251,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         FloatingWidgetService.rideActionListener = null
         floatingMethodChannel = null
+        dartOverlayListenerReady = false
         super.onDestroy()
     }
 
@@ -264,7 +262,7 @@ class MainActivity : FlutterActivity() {
         intent.removeExtra(FloatingWidgetService.EXTRA_LAUNCH_RIDE_JSON)
         val payload = mapOf("action" to action, "rideJson" to rideJson)
         val channel = floatingMethodChannel
-        if (channel != null) {
+        if (dartOverlayListenerReady && channel != null) {
             channel.invokeMethod("onOverlayRideAction", payload)
         } else {
             pendingOverlayRideAction = payload

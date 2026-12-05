@@ -61,7 +61,7 @@
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:clickable="true"
-                android:focusable="true" />
+                android:focusable="false" />
 
             <TextView
                 android:id="@+id/ride_overlay_countdown"
@@ -206,7 +206,7 @@
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:clickable="true"
-                    android:focusable="true" />
+                    android:focusable="false" />
 
                 <View
                     android:layout_width="10dp"
@@ -224,7 +224,7 @@
                     android:textSize="14sp"
                     android:textStyle="bold"
                     android:clickable="true"
-                    android:focusable="true" />
+                    android:focusable="false" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -1033,6 +1033,11 @@ async def decline_market_order(
     order = q.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    await manager.send(
+        user.id,
+        "market_order_taken",
+        {"market_order_id": order.id, "order_ref": order.order_ref},
+    )
     return {"ok": True, "status": order.status.value}
 
 

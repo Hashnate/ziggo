@@ -249,7 +249,6 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
         context.read<DriverProvider>().setInDriverApp(true);
       }
     } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       final auth = context.read<AuthProvider>();
       if (auth.status == AuthStatus.authenticated) {

@@ -22,7 +22,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:dio/dio.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -81,6 +83,26 @@ Future<void> _bgLog(String message) async {
 
 const String _rideActionAccept = 'accept_ride';
 const String _rideActionDecline = 'decline_ride';
+const String _bgAlarmStopPortName = 'ziggo_bg_alarm_stop_port';
+const String _mainAlarmStopPortName = 'ziggo_main_alarm_stop_port';
+
+bool _isMainFcmIsolate = false;
+ReceivePort? _bgStopReceivePort;
+
+void _notifyIsolatePort(String portName, [dynamic message = 'stop']) {
+  try {
+    final SendPort? port = IsolateNameServer.lookupPortByName(portName);
+    port?.send(message);
+  } catch (_) {}
+}
+
+String? _extractAnyRequestId(Map<String, dynamic> data) {
+  for (final key in const ['booking_id', 'food_order_id', 'market_order_id']) {
+    final v = data[key]?.toString();
+    if (v != null && v.isNotEmpty && v != '0' && v != 'null') return v;
+  }
+  return null;
+}
 
 @pragma('vm:entry-point')
 Future<void> notificationTapBackground(NotificationResponse response) async {
@@ -88,6 +110,7 @@ Future<void> notificationTapBackground(NotificationResponse response) async {
     try {
       await _stopAlarmAudio();
     } catch (_) {}
+    _notifyIsolatePort(_bgAlarmStopPortName, 'stop');
     try {
       final local = FlutterLocalNotificationsPlugin();
       const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
@@ -100,10 +123,24 @@ Future<void> notificationTapBackground(NotificationResponse response) async {
         final decoded = jsonDecode(payload);
         if (decoded is Map) {
           final map = Map<String, dynamic>.from(decoded);
+          final reqId = _extractAnyRequestId(map);
+          if (reqId != null) {
+            await FloatingOverlayService.recordDeclinedId(reqId);
+          }
+          await FloatingOverlayService.hideRideRequestOverlayCrossIsolate(
+            requestId: reqId,
+          );
+          _notifyIsolatePort(_mainAlarmStopPortName, {
+            'action': 'decline',
+            'data': map,
+          });
           await _declineRideInBackground(map);
+          return;
         }
       } catch (_) {}
     }
+    await FloatingOverlayService.hideRideRequestOverlayCrossIsolate();
+    _notifyIsolatePort(_mainAlarmStopPortName, 'stop');
   }
 }
 
@@ -161,6 +198,22 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     try {
       await _stopAlarmAudio();
     } catch (_) {}
+    _notifyIsolatePort(_bgAlarmStopPortName, 'stop');
+    _notifyIsolatePort(_mainAlarmStopPortName, {
+      'action': 'cleared',
+      'data': Map<String, dynamic>.from(data),
+    });
+    final reqId = _extractAnyRequestId(Map<String, dynamic>.from(data));
+    if (reqId != null) {
+      try {
+        await FloatingOverlayService.recordHandledId(reqId);
+      } catch (_) {}
+    }
+    try {
+      await FloatingOverlayService.hideRideRequestOverlayCrossIsolate(
+        requestId: reqId,
+      );
+    } catch (_) {}
     try {
       await FlutterCallkitIncoming.endAllCalls();
     } catch (_) {}
@@ -174,6 +227,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 
   if (event == 'new_ride_request') {
+    final dataMap = Map<String, dynamic>.from(data);
+    final reqId = _extractAnyRequestId(dataMap);
+    if (reqId != null && await FloatingOverlayService.wasRecentlyHandled(reqId)) {
+      return;
+    }
+
     if (Platform.isIOS) {
       await showCallkitIncomingForRide(data);
       return;
@@ -193,8 +252,22 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       await createRideAlarmChannel(androidPlugin);
     }
 
+    final alreadyRingingInMain = reqId != null &&
+        await FloatingOverlayService.wasMainAlarmRecentlyShown(reqId);
+    if (alreadyRingingInMain) {
+      unawaited(_bgLog('[fcm-bg] skipped duplicate alarm booking_id=${data['booking_id']} (already alerted by WS)'));
+      return;
+    }
     try {
-      await showRideAlarm(local, title, body, data);
+      await showRideAlarm(
+        local,
+        title,
+        body,
+        data,
+      );
+      unawaited(FloatingOverlayService.showRideRequestOverlayFromBackground(
+        FcmService.instance.parseFcmData(dataMap),
+      ));
       unawaited(_bgLog('[fcm-bg] alarm shown booking_id=${data['booking_id']}'));
     } catch (e) {
       unawaited(_bgLog('[fcm-bg] alarm FAILED booking_id=${data['booking_id']}: $e'));
@@ -346,6 +419,18 @@ Timer? _bgAlarmStopTimer;
 
 Future<void> _playAlarmAudio([int timeoutSeconds = 30]) async {
   _bgAlarmStopTimer?.cancel();
+  if (!_isMainFcmIsolate) {
+    try {
+      _bgStopReceivePort?.close();
+      final rp = ReceivePort();
+      _bgStopReceivePort = rp;
+      IsolateNameServer.removePortNameMapping(_bgAlarmStopPortName);
+      IsolateNameServer.registerPortWithName(rp.sendPort, _bgAlarmStopPortName);
+      rp.listen((_) {
+        unawaited(_stopAlarmAudio());
+      });
+    } catch (_) {}
+  }
   try {
     await _bgAlarmAudioPlayer.setAudioContext(
       AudioContext(
@@ -374,6 +459,9 @@ Future<void> _playAlarmAudio([int timeoutSeconds = 30]) async {
   _bgAlarmStopTimer = Timer(Duration(seconds: timeoutSeconds), () async {
     await _stopAlarmAudio();
     try {
+      await FloatingOverlayService.hideRideRequestOverlayCrossIsolate();
+    } catch (_) {}
+    try {
       final local = FlutterLocalNotificationsPlugin();
       const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
       await local.initialize(const InitializationSettings(android: androidInit));
@@ -398,11 +486,16 @@ Future<void> showRideAlarm(
   FlutterLocalNotificationsPlugin plugin,
   String title,
   String body,
-  Map<String, dynamic> data,
-) async {
-  final int timeoutSeconds = (data['expires_in_seconds'] as num?)?.toInt() ??
-      int.tryParse(data['expires_in_seconds']?.toString() ?? '') ?? 30;
-  unawaited(_playAlarmAudio(timeoutSeconds));
+  Map<String, dynamic> data, {
+  bool playAudio = true,
+}) async {
+  final rawTimeout = (data['expires_in_seconds'] as num?)?.toInt() ??
+      int.tryParse(data['expires_in_seconds']?.toString() ?? '') ??
+      30;
+  final int timeoutSeconds = rawTimeout.clamp(5, 120);
+  if (playAudio) {
+    unawaited(_playAlarmAudio(timeoutSeconds));
+  }
   final vibrationPattern = Int64List.fromList([0, 1000, 500, 1000, 500, 1000]);
   const androidActions = <AndroidNotificationAction>[
     AndroidNotificationAction(
@@ -506,6 +599,8 @@ class FcmService {
   Future<void> init() => _initFuture ??= _init();
 
   Future<void> _init() async {
+    _isMainFcmIsolate = true;
+    _registerMainStopPort();
     try {
       await Firebase.initializeApp();
       _firebaseAvailable = true;
@@ -678,6 +773,33 @@ class FcmService {
     } catch (_) {}
   }
 
+  ReceivePort? _mainStopReceivePort;
+
+  void _registerMainStopPort() {
+    try {
+      _mainStopReceivePort?.close();
+      final rp = ReceivePort();
+      _mainStopReceivePort = rp;
+      IsolateNameServer.removePortNameMapping(_mainAlarmStopPortName);
+      IsolateNameServer.registerPortWithName(rp.sendPort, _mainAlarmStopPortName);
+      rp.listen((msg) {
+        unawaited(cancelRideAlert());
+        if (msg is Map) {
+          final action = msg['action']?.toString();
+          final rawData = msg['data'];
+          if (rawData is Map) {
+            final map = Map<String, dynamic>.from(rawData);
+            if (action == 'decline') {
+              _rideDeclinedController.add(map);
+            } else if (action == 'cleared') {
+              _rideClearedController.add(map);
+            }
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
   final StreamController<RemoteMessage> _clickController = StreamController<RemoteMessage>.broadcast();
   Stream<RemoteMessage> get onNotificationClicked => _clickController.stream;
   RemoteMessage? _pendingClick;
@@ -688,6 +810,12 @@ class FcmService {
 
   final StreamController<Map<String, dynamic>> _rideDeclinedController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get onRideDeclined => _rideDeclinedController.stream;
+
+  final StreamController<Map<String, dynamic>> _rideClearedController = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get onRideCleared => _rideClearedController.stream;
+
+  final StreamController<void> _rideAlertCancelledController = StreamController<void>.broadcast();
+  Stream<void> get onRideAlertCancelled => _rideAlertCancelledController.stream;
 
   RemoteMessage? consumePendingClick() {
     final msg = _pendingClick;
@@ -717,6 +845,10 @@ class FcmService {
     }
     if (response.actionId == _rideActionDecline) {
       if (decoded != null) {
+        final reqId = _extractAnyRequestId(decoded);
+        if (reqId != null) {
+          unawaited(FloatingOverlayService.recordDeclinedId(reqId));
+        }
         _rideDeclinedController.add(decoded);
         unawaited(_declineRideInBackground(decoded));
       }
@@ -737,12 +869,21 @@ class FcmService {
     _pendingClick = message;
     _pendingDataClick = message.data;
     _clickController.add(message);
-    NotificationRouter.handleNotification(message.data);
+    unawaited(NotificationRouter.handleNotification(message.data).then((handled) {
+      if (handled) {
+        if (identical(_pendingClick, message)) _pendingClick = null;
+        if (identical(_pendingDataClick, message.data)) _pendingDataClick = null;
+      }
+    }));
   }
 
   void _handleNotificationDataClick(Map<String, dynamic> data) {
     _pendingDataClick = data;
-    NotificationRouter.handleNotification(data);
+    unawaited(NotificationRouter.handleNotification(data).then((handled) {
+      if (handled && identical(_pendingDataClick, data)) {
+        _pendingDataClick = null;
+      }
+    }));
   }
   /// Parses a Map<String, dynamic> FCM data payload into typed fields suitable for DriverProvider/BookingProvider.
   Map<String, dynamic> parseFcmData(Map<String, dynamic> data) {
@@ -903,13 +1044,17 @@ class FcmService {
     if (isRideRequest) return;
 
     final status = (message.data['status'] ?? '').toString().toLowerCase();
+    final isTaken = event == 'ride_taken' ||
+        event == 'order_taken' ||
+        event == 'market_order_taken';
     final isCancelled = status == 'cancelled' ||
         status == 'canceled' ||
         event == 'booking_cancelled' ||
         (event != null && event.toLowerCase().contains('cancel'));
 
-    if (isCancelled || (event == 'booking_update' && status == 'cancelled')) {
+    if (isTaken || isCancelled || (event == 'booking_update' && status == 'cancelled')) {
       await cancelRideAlert();
+      _rideClearedController.add(Map<String, dynamic>.from(message.data));
     }
 
     final notif = message.notification;
@@ -1049,6 +1194,10 @@ class FcmService {
         'event': 'new_ride_request',
         ...data,
       };
+      final reqId = _extractAnyRequestId(alarmData);
+      if (reqId != null) {
+        await FloatingOverlayService.recordMainAlarmId(reqId);
+      }
       await showRideAlarm(_local, title, body, alarmData);
       unawaited(_logToServer('[fcm] app-side alarm shown booking_id=${data['booking_id']}'));
     } catch (e) {
@@ -1058,8 +1207,12 @@ class FcmService {
 
   Future<void> cancelRideAlert() async {
     try {
+      _rideAlertCancelledController.add(null);
+    } catch (_) {}
+    try {
       await _stopAlarmAudio();
     } catch (_) {}
+    _notifyIsolatePort(_bgAlarmStopPortName, 'stop');
     try {
       await _local.cancel(_rideAlertNotificationId);
     } catch (_) {}
@@ -1103,10 +1256,15 @@ class FcmService {
   }
 
   Future<void> dispose() async {
+    _mainStopReceivePort?.close();
+    _mainStopReceivePort = null;
+    IsolateNameServer.removePortNameMapping(_mainAlarmStopPortName);
     await _foregroundSub?.cancel();
     await _tokenSub?.cancel();
     await _clickController.close();
     await _foregroundEventsController.close();
     await _rideDeclinedController.close();
+    await _rideClearedController.close();
+    await _rideAlertCancelledController.close();
   }
 }

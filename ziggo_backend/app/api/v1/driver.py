@@ -1317,7 +1317,7 @@ async def get_pending_request(
     """The driver's most recent still-open ride offer, in the same shape as the
     `new_ride_request` WebSocket payload, or null."""
     from sqlalchemy.orm import selectinload
-    from ...models import Customer
+    from ...models import BookingDispatchLog, Customer
     from ...services.matching_service import strictly_busy_driver_ids
 
     driver = await _get_driver(db, user)
@@ -1341,6 +1341,19 @@ async def get_pending_request(
         try:
             booking_id = int(n_data.get("booking_id"))
         except (TypeError, ValueError):
+            continue
+
+        dl_q = await db.execute(
+            select(BookingDispatchLog.status).where(
+                BookingDispatchLog.booking_id == booking_id,
+                BookingDispatchLog.driver_id == driver.id,
+            )
+        )
+        dl_statuses = set(dl_q.scalars().all())
+        if any(
+            s in ("declined", "accepted", "missed", "timed_out", "disqualified")
+            for s in dl_statuses
+        ):
             continue
 
         bq = await db.execute(

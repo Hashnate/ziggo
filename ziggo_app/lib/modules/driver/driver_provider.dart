@@ -54,10 +54,25 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Map<String, dynamic>? _pendingRequest;
   Map<String, dynamic>? get pendingRequest => _pendingRequest;
+  DateTime? _pendingReceivedAt;
+
+  int get pendingRemainingSeconds {
+    final p = _pendingRequest;
+    if (p == null) return 0;
+    final initial = (p['expires_in_seconds'] as num?)?.toInt() ??
+        int.tryParse(p['expires_in_seconds']?.toString() ?? '') ??
+        30;
+    final seenAt = _pendingReceivedAt;
+    if (seenAt == null) return initial < 1 ? 1 : initial;
+    final elapsed = DateTime.now().difference(seenAt).inSeconds;
+    final rem = initial - elapsed;
+    return rem < 0 ? 0 : rem;
+  }
 
   String? _requestErrorNotice;
   String? get requestErrorNotice => _requestErrorNotice;
   void clearRequestErrorNotice() => _requestErrorNotice = null;
+  String? _lastAcceptError;
   int? _acceptingRequestId;
 
   // A ride of this driver's that the customer (or Ziggo) cancelled after it
@@ -92,6 +107,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<Position>? _locationSub;
   StreamSubscription<Map<String, dynamic>>? _wsSub;
   StreamSubscription<Map<String, dynamic>>? _declineSub;
+  StreamSubscription<Map<String, dynamic>>? _clearedSub;
   int _locationGen = 0;
   DateTime? _lastLocationPush;
   Timer? _profileTimer;
@@ -121,6 +137,34 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     _declineSub = FcmService.instance.onRideDeclined.listen((data) {
       unawaited(_handleExternalDecline(data));
     });
+    _clearedSub?.cancel();
+    _clearedSub = FcmService.instance.onRideCleared.listen((data) {
+      _clearPendingIfMatching(data);
+    });
+  }
+
+  void _clearPendingIfMatching(Map<String, dynamic> data) {
+    final id = _extractRequestId(data);
+    if (id > 0) {
+      unawaited(FloatingOverlayService.recordHandledId(id.toString()));
+    }
+    unawaited(FcmService.instance.cancelRideAlert());
+    final pending = _pendingRequest;
+    if (pending == null) return;
+    final sameBooking = data['booking_id'] != null &&
+        pending['booking_id']?.toString() == data['booking_id']?.toString();
+    final sameFood = data['food_order_id'] != null &&
+        pending['food_order_id']?.toString() == data['food_order_id']?.toString();
+    final sameMarket = data['market_order_id'] != null &&
+        pending['market_order_id']?.toString() == data['market_order_id']?.toString();
+    final hasAnyId = data['booking_id'] != null ||
+        data['food_order_id'] != null ||
+        data['market_order_id'] != null;
+    if (!hasAnyId || sameBooking || sameFood || sameMarket) {
+      _pendingRequest = null;
+      _pendingReceivedAt = null;
+      notifyListeners();
+    }
   }
 
   int _extractRequestId(Map<String, dynamic> data) {
@@ -142,15 +186,27 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     final parsed = FcmService.instance.parseFcmData(request);
     final id = _extractRequestId(parsed);
     if (id <= 0) return false;
-    if (_acceptingRequestId == id) return true;
-    _pendingRequest = parsed;
     final isFood = parsed['is_food'] == true;
     final isMarket = parsed['is_market'] == true;
+    final alreadyAccepted = isFood
+        ? _activeFoodOrder?['id']?.toString() == id.toString()
+        : isMarket
+            ? _activeMarketOrder?['id']?.toString() == id.toString()
+            : (_activeRide?['id']?.toString() == id.toString() ||
+                _queuedRide?['id']?.toString() == id.toString());
+    if (alreadyAccepted) {
+      unawaited(FcmService.instance.cancelRideAlert());
+      return true;
+    }
+    if (_acceptingRequestId == id) return true;
+    _pendingRequest = parsed;
+    _pendingReceivedAt = DateTime.now();
     final ok = await acceptRide(id);
     if (!ok) {
-      _requestErrorNotice = (isFood || isMarket)
-          ? 'Order already taken by another driver'
-          : 'Ride already taken by another driver';
+      _requestErrorNotice = _lastAcceptError ??
+          ((isFood || isMarket)
+              ? 'Order already taken by another driver'
+              : 'Ride already taken by another driver');
       notifyListeners();
     }
     return ok;
@@ -315,6 +371,10 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     if (isCancelEvent) {
       loadActive();
+      final cancelId = _extractRequestId(data);
+      if (cancelId > 0) {
+        unawaited(FloatingOverlayService.recordHandledId(cancelId.toString()));
+      }
       FcmService.instance.cancelRideAlert();
       final pending = _pendingRequest;
       if (pending != null) {
@@ -334,15 +394,20 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
         ));
       }
     } else if (isRequestEvent) {
+      final reqId = _extractRequestId(data);
       // Rich payload — rides, parcels (is_flash), food orders (is_food),
       // and market orders (is_market) all flow through this listener.
       _pendingRequest = data;
+      _pendingReceivedAt = DateTime.now();
       notifyListeners();
       // App alive but off-screen (backgrounded or locked mid-session, kept
       // running by the location stream): sound the alarm now instead of
       // waiting on FCM. Same notification id as the push path, so if FCM
       // lands a second later it replaces this rather than stacking.
       if (SchedulerBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        if (reqId > 0) {
+          unawaited(FloatingOverlayService.recordMainAlarmId(reqId.toString()));
+        }
         unawaited(FcmService.instance.showRideAlarmFromApp(data));
         unawaited(FloatingOverlayService.showRideRequestOverlay(data));
       }
@@ -353,6 +418,10 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       // the driver is NOT shown a stale alert for a ride that no longer exists.
       final cancelledStatus = data['status']?.toString();
       if (cancelledStatus == 'cancelled') {
+        final cancelId = _extractRequestId(data);
+        if (cancelId > 0) {
+          unawaited(FloatingOverlayService.recordHandledId(cancelId.toString()));
+        }
         FcmService.instance.cancelRideAlert();
         final pending = _pendingRequest;
         if (pending != null) {
@@ -410,20 +479,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     } else if (event == 'market_order_update') {
       loadActiveMarketOrder();
     } else if (event == 'ride_taken' || event == 'order_taken' || event == 'market_order_taken') {
-      // Another driver claimed it. Always ensure any active ride alarm is silenced immediately.
-      FcmService.instance.cancelRideAlert();
-      final pending = _pendingRequest;
-      if (pending == null) return;
-      final sameBooking = data['booking_id'] != null &&
-          pending['booking_id'] == data['booking_id'];
-      final sameFood = data['food_order_id'] != null &&
-          pending['food_order_id'] == data['food_order_id'];
-      final sameMarket = data['market_order_id'] != null &&
-          pending['market_order_id'] == data['market_order_id'];
-      if (sameBooking || sameFood || sameMarket) {
-        _pendingRequest = null;
-        notifyListeners();
-      }
+      // Another driver claimed it. Always ensure any active ride alarm & overlay are silenced immediately.
+      _clearPendingIfMatching(data);
     } else if (event == 'queued_ride_activated') {
       loadActive();
       notifyListeners();
@@ -434,16 +491,19 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (bookingId <= 0) return false;
     if (_acceptingRequestId == bookingId) return true;
     _acceptingRequestId = bookingId;
+    _lastAcceptError = null;
     final pending = _pendingRequest;
-    final isFood = pending != null && pending['is_food'] == true;
-    final isMarket = pending != null && pending['is_market'] == true;
+    final isFood = pending != null && (pending['is_food'] == true || pending['is_food'] == 'true');
+    final isMarket = pending != null && (pending['is_market'] == true || pending['is_market'] == 'true');
     final path = isFood
-        ? '/food/orders/${pending['food_order_id']}/accept'
+        ? '/food/orders/${pending['food_order_id'] ?? bookingId}/accept'
         : isMarket
-            ? '/market/orders/${pending['market_order_id']}/accept'
+            ? '/market/orders/${pending['market_order_id'] ?? bookingId}/accept'
             : '/bookings/$bookingId/accept';
     _pendingRequest = null;
-    FcmService.instance.cancelRideAlert();
+    _pendingReceivedAt = null;
+    unawaited(FloatingOverlayService.recordHandledId(bookingId.toString()));
+    unawaited(FcmService.instance.cancelRideAlert());
     notifyListeners();
     try {
       final resp = await ApiClient.instance.dio.post(path);
@@ -465,7 +525,15 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       notifyListeners();
       return true;
-    } on DioException {
+    } on DioException catch (e) {
+      final detail = (e.response?.data is Map) ? e.response?.data['detail']?.toString() : null;
+      if (detail != null && detail.isNotEmpty) {
+        _lastAcceptError = detail;
+      } else if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.connectionError) {
+        _lastAcceptError = 'Connection error. Could not accept right now.';
+      }
       notifyListeners();
       return false;
     } finally {
@@ -477,15 +545,19 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> declineRide(int bookingId) async {
     final pending = _pendingRequest;
-    final isFood = pending != null && pending['is_food'] == true;
-    final isMarket = pending != null && pending['is_market'] == true;
+    final isFood = pending != null && (pending['is_food'] == true || pending['is_food'] == 'true');
+    final isMarket = pending != null && (pending['is_market'] == true || pending['is_market'] == 'true');
     final path = isFood
-        ? '/food/orders/${pending['food_order_id']}/decline'
+        ? '/food/orders/${pending['food_order_id'] ?? bookingId}/decline'
         : isMarket
-            ? '/market/orders/${pending['market_order_id']}/decline'
+            ? '/market/orders/${pending['market_order_id'] ?? bookingId}/decline'
             : '/bookings/$bookingId/decline';
     _pendingRequest = null;
-    FcmService.instance.cancelRideAlert();
+    _pendingReceivedAt = null;
+    if (bookingId > 0) {
+      unawaited(FloatingOverlayService.recordDeclinedId(bookingId.toString()));
+    }
+    unawaited(FcmService.instance.cancelRideAlert());
     notifyListeners();
     try {
       await ApiClient.instance.dio.post(path);
@@ -1046,9 +1118,18 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// it's fetched on every open and resume — the way Uber's driver app does.
   Future<void> loadPendingRequest() async {
     if (_acceptingRequestId != null) return;
-    if (_activeFoodOrder != null || _activeMarketOrder != null) return;
-    if (_queuedRide != null) return;
-    if (_activeRide != null && _activeRide!['status'] != 'started') return;
+    if (_activeFoodOrder != null ||
+        _activeMarketOrder != null ||
+        _queuedRide != null ||
+        (_activeRide != null && _activeRide!['status'] != 'started')) {
+      if (_pendingRequest != null) {
+        _pendingRequest = null;
+        _pendingReceivedAt = null;
+        notifyListeners();
+      }
+      unawaited(FcmService.instance.cancelRideAlert());
+      return;
+    }
     try {
       final resp = await ApiClient.instance.dio.get('/driver/pending-request');
       if (_acceptingRequestId != null) return;
@@ -1058,6 +1139,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
             _pendingRequest!['is_food'] != true &&
             _pendingRequest!['is_market'] != true) {
           _pendingRequest = null;
+          _pendingReceivedAt = null;
           notifyListeners();
         }
         if (_pendingRequest == null) {
@@ -1067,21 +1149,29 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       final request = Map<String, dynamic>.from(data);
       final incoming = request['booking_id'];
+      if (incoming != null &&
+          await FloatingOverlayService.wasRecentlyDeclined(incoming.toString())) {
+        return;
+      }
       final current = _pendingRequest?['booking_id'];
       // Same offer already on screen — leave its countdown alone.
-      if (current != null && incoming != null && current == incoming) return;
+      if (current != null && incoming != null && current.toString() == incoming.toString()) return;
       _pendingRequest = request;
+      _pendingReceivedAt = DateTime.now();
       notifyListeners();
     } catch (_) {}
   }
 
   void setPendingRequest(Map<String, dynamic> request) {
     _pendingRequest = request;
+    _pendingReceivedAt = DateTime.now();
     notifyListeners();
   }
 
   void dismissPendingRequest() {
     _pendingRequest = null;
+    _pendingReceivedAt = null;
+    unawaited(FcmService.instance.cancelRideAlert());
     notifyListeners();
   }
 
@@ -1239,6 +1329,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     _stopLocationStream();
     _wsSub?.cancel();
     _declineSub?.cancel();
+    _clearedSub?.cancel();
     _positions.close();
     _profileTimer?.cancel();
     _ws.dispose();

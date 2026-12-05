@@ -459,15 +459,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         }
       }
     } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       if (mounted) {
         final driver = context.read<DriverProvider>();
         if (driver.isOnline) {
           FloatingOverlayService.showFloatingWidget();
           final pending = driver.pendingRequest;
-          if (pending != null) {
-            FloatingOverlayService.showRideRequestOverlay(pending);
+          final remaining = driver.pendingRemainingSeconds;
+          if (pending != null && remaining > 0) {
+            FloatingOverlayService.showRideRequestOverlay({
+              ...pending,
+              'expires_in_seconds': remaining,
+            });
           }
         }
       }
@@ -4032,6 +4035,7 @@ class _RideRequestSheetState extends State<_RideRequestSheet>
   late int _secondsLeft;
   late DateTime _expiresAt;
   Timer? _timer;
+  StreamSubscription<void>? _cancelAlertSub;
   bool _busy = false;
   final AudioPlayer _alertPlayer = AudioPlayer();
   bool _alertSoundPlaying = false;
@@ -4051,9 +4055,14 @@ class _RideRequestSheetState extends State<_RideRequestSheet>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Always start the alert sound through the audio player so it plays loudly
-    // on the loudspeaker even when the driver is on the home screen or using other apps.
-    _startAlertSound();
+    _cancelAlertSub = FcmService.instance.onRideAlertCancelled.listen((_) {
+      unawaited(_stopAlertSound());
+    });
+    // Only play the in-app player when the app is actually on screen; when
+    // minimized, showRideAlarm owns the alert so two players don't overlap.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _startAlertSound();
+    }
 
     _resetCountdown();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -4099,7 +4108,11 @@ class _RideRequestSheetState extends State<_RideRequestSheet>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_busy && mounted) {
+    if (state != AppLifecycleState.resumed) {
+      unawaited(_stopAlertSound());
+      return;
+    }
+    if (!_busy && mounted) {
       final remaining = _expiresAt.difference(DateTime.now()).inSeconds;
       if (remaining > 0) {
         setState(() => _secondsLeft = remaining);
@@ -4175,6 +4188,7 @@ class _RideRequestSheetState extends State<_RideRequestSheet>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _cancelAlertSub?.cancel();
     _timer?.cancel();
     _alertSoundPlaying = false;
     try {

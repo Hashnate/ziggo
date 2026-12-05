@@ -29,12 +29,13 @@ class NotificationRouter {
   NotificationRouter._();
 
   /// Handle navigation based on the FCM message or local notification data payload.
-  static Future<void> handleNotification(Map<String, dynamic> data) async {
+  /// Returns true if routed now, or false if the app/auth state is not ready yet.
+  static Future<bool> handleNotification(Map<String, dynamic> data) async {
     final navContext = rootNavigatorKey.currentContext;
-    if (navContext == null) return;
+    if (navContext == null) return false;
 
     final auth = navContext.read<AuthProvider>();
-    if (auth.status != AuthStatus.authenticated) return;
+    if (auth.status != AuthStatus.authenticated) return false;
     final role = auth.role ?? 'customer';
 
     final event = (data['event'] ?? data['type'] ?? '').toString();
@@ -66,7 +67,7 @@ class NotificationRouter {
         } else {
           navContext.read<DriverProvider>().setPendingRequest(parsed);
         }
-        return;
+        return true;
       }
 
       // If it's a driver chat message
@@ -82,7 +83,7 @@ class NotificationRouter {
               ),
             ),
           );
-          return;
+          return true;
         }
       }
 
@@ -96,7 +97,7 @@ class NotificationRouter {
         rootNavigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const DriverEarningsScreen()),
         );
-        return;
+        return true;
       }
 
       // KYC / Documents / Approvals
@@ -109,7 +110,7 @@ class NotificationRouter {
         rootNavigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const DriverDocumentsScreen()),
         );
-        return;
+        return true;
       }
 
       // Cancellation notifications → Open Driver Notifications Screen directly
@@ -120,7 +121,7 @@ class NotificationRouter {
         rootNavigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const DriverNotificationsScreen()),
         );
-        return;
+        return true;
       }
 
       // Ride / Trip updates
@@ -134,14 +135,14 @@ class NotificationRouter {
         rootNavigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const DriverHistoryScreen()),
         );
-        return;
+        return true;
       }
 
       // Fallback: Open Driver Notifications Screen
       rootNavigatorKey.currentState?.push(
         MaterialPageRoute(builder: (_) => const DriverNotificationsScreen()),
       );
-      return;
+      return true;
     }
 
     // ── CUSTOMER / RIDER ROUTING ────────────────────────────────────────────
@@ -179,7 +180,7 @@ class NotificationRouter {
           MaterialPageRoute(builder: (_) => const RideHistoryScreen()),
         );
       }
-      return;
+      return true;
     }
 
     // 2. Food Order Tracking
@@ -190,7 +191,7 @@ class NotificationRouter {
         rootNavigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => FoodTrackingScreen(orderRef: ref!)),
         );
-        return;
+        return true;
       }
     }
 
@@ -201,7 +202,7 @@ class NotificationRouter {
         rootNavigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => MarketTrackingScreen(orderRef: ref!)),
         );
-        return;
+        return true;
       }
     }
 
@@ -218,7 +219,7 @@ class NotificationRouter {
             ),
           ),
         );
-        return;
+        return true;
       }
     }
 
@@ -227,7 +228,7 @@ class NotificationRouter {
       rootNavigatorKey.currentState?.push(
         MaterialPageRoute(builder: (_) => const PromotionsScreen()),
       );
-      return;
+      return true;
     }
 
     // 6. Payment / Wallet
@@ -235,7 +236,7 @@ class NotificationRouter {
       rootNavigatorKey.currentState?.push(
         MaterialPageRoute(builder: (_) => const WalletScreen()),
       );
-      return;
+      return true;
     }
 
     // 7. General Broadcast / Announcements / Default (e.g. "Thank you for choosing ZIGGO...")
@@ -243,5 +244,6 @@ class NotificationRouter {
     rootNavigatorKey.currentState?.push(
       MaterialPageRoute(builder: (_) => const NotificationsScreen()),
     );
+    return true;
   }
 }
