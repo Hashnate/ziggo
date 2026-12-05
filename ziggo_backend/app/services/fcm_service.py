@@ -162,6 +162,19 @@ async def _send_to_token(
         payload_data["title"] = title
         payload_data["body"] = body
 
+    req_id = (
+        payload_data.get("booking_id")
+        or payload_data.get("food_order_id")
+        or payload_data.get("market_order_id")
+    )
+    offer_collapse_id = (
+        f"ride_offer_{req_id}"
+        if req_id and str(req_id) not in ("0", "None", "")
+        and (event == "new_ride_request" or is_cancelled)
+        and not is_silent_control
+        else None
+    )
+
     if event == "new_ride_request" or is_silent_control:
         # Android: High-priority DATA-ONLY payload so that Android's FCM client
         # immediately wakes up firebaseMessagingBackgroundHandler.
@@ -172,6 +185,8 @@ async def _send_to_token(
             if is_silent_control
             else {"apns-priority": "10"}
         )
+        if offer_collapse_id:
+            apns_headers["apns-collapse-id"] = offer_collapse_id
         msg = messaging.Message(
             token=token,
             data=payload_data,
@@ -190,6 +205,9 @@ async def _send_to_token(
             ),
         )
     else:
+        apns_headers = {"apns-priority": "10"}
+        if offer_collapse_id:
+            apns_headers["apns-collapse-id"] = offer_collapse_id
         msg = messaging.Message(
             token=token,
             notification=messaging.Notification(title=title, body=body),
@@ -206,7 +224,7 @@ async def _send_to_token(
                 ),
             ),
             apns=messaging.APNSConfig(
-                headers={"apns-priority": "10"},
+                headers=apns_headers,
                 payload=messaging.APNSPayload(
                     aps=messaging.Aps(
                         sound=ios_sound,

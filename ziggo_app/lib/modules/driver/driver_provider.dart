@@ -386,16 +386,9 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
         final dataBid   = (data['booking_id'] ?? data['food_order_id'] ?? data['market_order_id'])?.toString();
         if (dataBid == null || pendingBid == null || pendingBid == dataBid) {
           _pendingRequest = null;
+          _pendingReceivedAt = null;
           notifyListeners();
         }
-      }
-      final reason = data['reason']?.toString();
-      if (SchedulerBinding.instance.lifecycleState != AppLifecycleState.resumed && reason != null && reason.isNotEmpty) {
-        unawaited(FcmService.instance.showChatNotification(
-          'Ride Cancelled by Customer',
-          'Reason: $reason',
-          data: data,
-        ));
       }
     } else if (isRequestEvent) {
       final reqId = _extractRequestId(data);

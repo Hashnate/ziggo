@@ -1,6 +1,7 @@
 package lk.ziggo.app
 
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -111,19 +113,42 @@ class FloatingWidgetService : Service() {
             }
         }
 
+        fun canShowUnobstructedOverlay(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                return false
+            }
+            return isDeviceInteractive(context) && !isKeyguardLocked(context)
+        }
+
+        private fun isDeviceInteractive(context: Context): Boolean {
+            return try {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isInteractive ?: true
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        private fun isKeyguardLocked(context: Context): Boolean {
+            return try {
+                val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                km?.isKeyguardLocked ?: false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun show(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
                 return
             }
-            val seq = ++overlaySessionSeq
+            val seq = overlaySessionSeq
             val inst = activeInstance
             if (inst != null && !inst.isDestroyedFlag && !inst.isStoppingFlag) {
                 sharedMainHandler.post {
                     if (seq == overlaySessionSeq && !inst.isDestroyedFlag && !inst.isStoppingFlag) {
                         inst.bubbleRequested = true
-                        if (!isRideRequestShowing) {
-                            inst.addOrUpdateFloatingWidget()
-                        }
+                        inst.addOrUpdateFloatingWidget()
                     }
                 }
                 return
@@ -248,8 +273,8 @@ class FloatingWidgetService : Service() {
             }
             if (isRequestDismissed(reqId)) return@OnSharedPreferenceChangeListener
             mainHandler.post {
-                if (!isDestroyedFlag && (bubbleRequested || isShowing) && !isRideRequestShowing) {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
+                if (!isDestroyedFlag && !isStoppingFlag && (bubbleRequested || isShowing) && !isRideRequestShowing) {
+                    if (canShowUnobstructedOverlay(this)) {
                         startForegroundNotification()
                         showRideRequestOverlay(rideJson)
                     }
@@ -264,6 +289,7 @@ class FloatingWidgetService : Service() {
         super.onCreate()
         activeInstance = this
         isDestroyedFlag = false
+        isStoppingFlag = false
         windowManager = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
             ?: (getSystemService(WindowManager::class.java))
         createNotificationChannel()
@@ -294,7 +320,7 @@ class FloatingWidgetService : Service() {
         if ((action == ACTION_SHOW || action == ACTION_SHOW_RIDE_REQUEST) && intentSeq != overlaySessionSeq) {
             if (!bubbleRequested && !isShowing && !isRideRequestShowing) {
                 stopForegroundCompat()
-                stopSelf()
+                stopSelf(startId)
             }
             return START_NOT_STICKY
         }
@@ -302,9 +328,7 @@ class FloatingWidgetService : Service() {
         if (action == ACTION_SHOW) {
             isStoppingFlag = false
             bubbleRequested = true
-            if (!isRideRequestShowing) {
-                addOrUpdateFloatingWidget()
-            }
+            addOrUpdateFloatingWidget()
             return START_STICKY
         }
 
@@ -315,7 +339,7 @@ class FloatingWidgetService : Service() {
             if (rideJson.isNullOrBlank() || intentRideSeq != rideSessionSeq) {
                 if (!bubbleRequested && !isShowing && !isRideRequestShowing) {
                     stopForegroundCompat()
-                    stopSelf()
+                    stopSelf(startId)
                 }
                 return if (bubbleRequested) START_STICKY else START_NOT_STICKY
             }
@@ -481,13 +505,15 @@ class FloatingWidgetService : Service() {
         }
 
         removeRideRequestOverlay()
-        removeFloatingWidget()
+        if (bubbleRequested && !isShowing) {
+            addOrUpdateFloatingWidget()
+        }
 
         currentRequestId = reqId
 
         val displayMetrics = resources.displayMetrics
         val cardWidth = (displayMetrics.widthPixels * 0.94).toInt()
-        val topOffset = (24 * displayMetrics.density).toInt()
+        val topOffset = (32 * displayMetrics.density).toInt()
 
         val params = WindowManager.LayoutParams(
             cardWidth,
@@ -784,7 +810,7 @@ class FloatingWidgetService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 0
-            y = (screenHeight * 0.35).toInt()
+            y = (screenHeight * 0.45).toInt()
         }
 
         layoutParams = params

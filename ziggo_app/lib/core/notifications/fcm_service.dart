@@ -51,6 +51,11 @@ const String _rideAlertChannelName = 'Ride alarms';
 const String _rideAlertChannelDesc =
     'New ride requests. Rings like an incoming call until you respond or it expires.';
 
+const String _rideOngoingChannelId = 'ziggo_ride_alarm_ongoing_v1';
+const String _rideOngoingChannelName = 'Active ride overlay alerts';
+const String _rideOngoingChannelDesc =
+    'Quiet notification shown while the floating ride offer card is on screen.';
+
 const String _foodAlertChannelId = 'ziggo_food_alerts_v3';
 const String _foodAlertChannelName = 'Food and order alerts';
 const String _foodAlertChannelDesc =
@@ -203,38 +208,46 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       'action': 'cleared',
       'data': Map<String, dynamic>.from(data),
     });
-    final reqId = _extractAnyRequestId(Map<String, dynamic>.from(data));
-    if (reqId != null) {
+    if (Platform.isAndroid) {
+      final reqId = _extractAnyRequestId(Map<String, dynamic>.from(data));
+      if (reqId != null) {
+        try {
+          await FloatingOverlayService.recordHandledId(reqId);
+        } catch (_) {}
+      }
       try {
-        await FloatingOverlayService.recordHandledId(reqId);
+        await FloatingOverlayService.hideRideRequestOverlayCrossIsolate(
+          requestId: reqId,
+        );
+      } catch (_) {}
+      try {
+        final local = FlutterLocalNotificationsPlugin();
+        const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
+        await local.initialize(const InitializationSettings(android: androidInit));
+        await local.cancel(_rideAlertNotificationId);
+      } catch (_) {}
+    } else if (Platform.isIOS) {
+      try {
+        final local = FlutterLocalNotificationsPlugin();
+        const iosInit = DarwinInitializationSettings();
+        await local.initialize(const InitializationSettings(iOS: iosInit));
+        await local.cancel(_rideAlertNotificationId);
       } catch (_) {}
     }
-    try {
-      await FloatingOverlayService.hideRideRequestOverlayCrossIsolate(
-        requestId: reqId,
-      );
-    } catch (_) {}
-    try {
-      await FlutterCallkitIncoming.endAllCalls();
-    } catch (_) {}
-    try {
-      final local = FlutterLocalNotificationsPlugin();
-      const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
-      await local.initialize(const InitializationSettings(android: androidInit));
-      await local.cancel(_rideAlertNotificationId);
-    } catch (_) {}
     return;
   }
 
   if (event == 'new_ride_request') {
-    final dataMap = Map<String, dynamic>.from(data);
-    final reqId = _extractAnyRequestId(dataMap);
-    if (reqId != null && await FloatingOverlayService.wasRecentlyHandled(reqId)) {
+    // On iOS, standard APNs already presents the alert banner with ride_alert.caf.
+    // Never invoke CallKit (showCallkitIncoming) from a non-VoIP background push,
+    // because iOS terminates/crashes apps that report CallKit calls without PushKit.
+    if (!Platform.isAndroid) {
       return;
     }
 
-    if (Platform.isIOS) {
-      await showCallkitIncomingForRide(data);
+    final dataMap = Map<String, dynamic>.from(data);
+    final reqId = _extractAnyRequestId(dataMap);
+    if (reqId != null && await FloatingOverlayService.wasRecentlyHandled(reqId)) {
       return;
     }
 
@@ -412,6 +425,19 @@ Future<void> createRideAlarmChannel(
       unawaited(_bgLog('[fcm-bg] channel creation COMPLETELY FAILED: $e2'));
     }
   }
+
+  try {
+    await plugin.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _rideOngoingChannelId,
+        _rideOngoingChannelName,
+        description: _rideOngoingChannelDesc,
+        importance: Importance.low,
+        playSound: false,
+        enableVibration: false,
+      ),
+    );
+  } catch (_) {}
 }
 
 final AudioPlayer _bgAlarmAudioPlayer = AudioPlayer();
@@ -488,6 +514,7 @@ Future<void> showRideAlarm(
   String body,
   Map<String, dynamic> data, {
   bool playAudio = true,
+  bool suppressHeadsUp = false,
 }) async {
   final rawTimeout = (data['expires_in_seconds'] as num?)?.toInt() ??
       int.tryParse(data['expires_in_seconds']?.toString() ?? '') ??
@@ -511,6 +538,35 @@ Future<void> showRideAlarm(
       cancelNotification: true,
     ),
   ];
+
+  if (suppressHeadsUp) {
+    try {
+      await plugin.show(
+        _rideAlertNotificationId,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _rideOngoingChannelId,
+            _rideOngoingChannelName,
+            channelDescription: _rideOngoingChannelDesc,
+            importance: Importance.low,
+            priority: Priority.low,
+            playSound: false,
+            enableVibration: false,
+            fullScreenIntent: false,
+            ongoing: true,
+            autoCancel: false,
+            timeoutAfter: timeoutSeconds * 1000,
+            visibility: NotificationVisibility.public,
+            actions: androidActions,
+          ),
+        ),
+        payload: jsonEncode(data),
+      );
+    } catch (_) {}
+    return;
+  }
 
   try {
     await plugin.show(
@@ -696,28 +752,30 @@ class FcmService {
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
       _foregroundSub = FirebaseMessaging.onMessage.listen(_onForegroundMessage);
 
-      // Wire CallKit action listener (Accept / Decline on lock screen)
-      FlutterCallkitIncoming.onEvent.listen((CallEvent? callEvent) {
-        if (callEvent == null) return;
-        switch (callEvent.event) {
-          case Event.actionCallAccept:
-            unawaited(cancelRideAlert());
-            final extra = callEvent.body?['extra'];
-            if (extra is Map) {
-              final map = Map<String, dynamic>.from(extra);
-              map['_auto_action'] = 'accept';
-              _handleNotificationDataClick(map);
-            }
-            break;
-          case Event.actionCallDecline:
-          case Event.actionCallEnded:
-          case Event.actionCallTimeout:
-            unawaited(cancelRideAlert());
-            break;
-          default:
-            break;
-        }
-      });
+      // Wire CallKit action listener on Android only (iOS does not use PushKit VoIP)
+      if (Platform.isAndroid) {
+        FlutterCallkitIncoming.onEvent.listen((CallEvent? callEvent) {
+          if (callEvent == null) return;
+          switch (callEvent.event) {
+            case Event.actionCallAccept:
+              unawaited(cancelRideAlert());
+              final extra = callEvent.body?['extra'];
+              if (extra is Map) {
+                final map = Map<String, dynamic>.from(extra);
+                map['_auto_action'] = 'accept';
+                _handleNotificationDataClick(map);
+              }
+              break;
+            case Event.actionCallDecline:
+            case Event.actionCallEnded:
+            case Event.actionCallTimeout:
+              unawaited(cancelRideAlert());
+              break;
+            default:
+              break;
+          }
+        });
+      }
 
       // Handle when the app is in the background and opened by a notification tap
       FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
@@ -1162,10 +1220,6 @@ class FcmService {
   /// the WebSocket while the app is alive but not on screen (backgrounded or
   /// phone locked during an online session).
   Future<void> showRideAlarmFromApp(Map<String, dynamic> data) async {
-    if (Platform.isIOS) {
-      await showCallkitIncomingForRide(data);
-      return;
-    }
     try {
       final isFood = data['is_food'] == true || data['is_food'] == 'true';
       final isMarket = data['is_market'] == true || data['is_market'] == 'true';
@@ -1194,12 +1248,36 @@ class FcmService {
         'event': 'new_ride_request',
         ...data,
       };
+      if (Platform.isIOS) {
+        await _local.show(
+          _rideAlertNotificationId,
+          title,
+          body,
+          const NotificationDetails(
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentBadge: true,
+              presentSound: true,
+              sound: 'ride_alert.caf',
+            ),
+          ),
+          payload: jsonEncode(alarmData),
+        );
+        return;
+      }
       final reqId = _extractAnyRequestId(alarmData);
       if (reqId != null) {
         await FloatingOverlayService.recordMainAlarmId(reqId);
       }
-      await showRideAlarm(_local, title, body, alarmData);
-      unawaited(_logToServer('[fcm] app-side alarm shown booking_id=${data['booking_id']}'));
+      final suppressHeadsUp = await FloatingOverlayService.canShowUnobstructedOverlay();
+      await showRideAlarm(
+        _local,
+        title,
+        body,
+        alarmData,
+        suppressHeadsUp: suppressHeadsUp,
+      );
+      unawaited(_logToServer('[fcm] app-side alarm shown booking_id=${data['booking_id']} suppressHeadsUp=$suppressHeadsUp'));
     } catch (e) {
       if (kDebugMode) debugPrint('[fcm] showRideAlarmFromApp failed: $e');
     }
@@ -1216,12 +1294,14 @@ class FcmService {
     try {
       await _local.cancel(_rideAlertNotificationId);
     } catch (_) {}
-    try {
-      await FlutterCallkitIncoming.endAllCalls();
-    } catch (_) {}
-    try {
-      await FloatingOverlayService.hideRideRequestOverlay();
-    } catch (_) {}
+    if (Platform.isAndroid) {
+      try {
+        await FlutterCallkitIncoming.endAllCalls();
+      } catch (_) {}
+      try {
+        await FloatingOverlayService.hideRideRequestOverlay();
+      } catch (_) {}
+    }
   }
 
   /// Show a local notification for an incoming chat message.

@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
 from ...config import settings
@@ -304,6 +304,12 @@ async def update_fcm_token(
     Body: {"token": "<fcm-registration-token>" | null}
     """
     token = (payload.get("token") or "").strip() or None
+    if token:
+        await db.execute(
+            update(User)
+            .where(User.notification_token == token, User.id != user.id)
+            .values(notification_token=None)
+        )
     user.notification_token = token
     if not token:
         dq = await db.execute(select(Driver).where(Driver.user_id == user.id))

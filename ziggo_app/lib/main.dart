@@ -248,15 +248,6 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
         unawaited(context.read<DriverProvider>().loadPendingRequest());
         context.read<DriverProvider>().setInDriverApp(true);
       }
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      final auth = context.read<AuthProvider>();
-      if (auth.status == AuthStatus.authenticated) {
-        final driver = context.read<DriverProvider>();
-        if (driver.isOnline) {
-          FloatingOverlayService.showFloatingWidget();
-        }
-      }
     }
   }
 

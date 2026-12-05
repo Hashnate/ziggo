@@ -71,6 +71,9 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(canDraw)
                     }
+                    "canShowUnobstructedOverlay" -> {
+                        result.success(FloatingWidgetService.canShowUnobstructedOverlay(this@MainActivity))
+                    }
                     "requestOverlayPermission" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this@MainActivity)) {
                             try {

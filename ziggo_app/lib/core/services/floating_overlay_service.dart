@@ -20,6 +20,7 @@ class FloatingOverlayService {
 
   static OverlayRideActionHandler? _rideActionHandler;
   static bool _channelHandlerRegistered = false;
+  static bool _cachedEnabled = true;
 
   /// Returns true if floating overlays are supported on this platform (Android only).
   static bool get isSupported => Platform.isAndroid;
@@ -28,14 +29,17 @@ class FloatingOverlayService {
   static Future<bool> isEnabled() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool(_prefKey) ?? true;
+      final val = prefs.getBool(_prefKey) ?? true;
+      _cachedEnabled = val;
+      return val;
     } catch (_) {
-      return true;
+      return _cachedEnabled;
     }
   }
 
   /// Update the driver's floating widget preference.
   static Future<void> setEnabled(bool enabled) async {
+    _cachedEnabled = enabled;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_prefKey, enabled);
@@ -43,6 +47,21 @@ class FloatingOverlayService {
         await hideFloatingWidget();
       }
     } catch (_) {}
+  }
+
+  /// True if overlay permission is granted, feature is enabled, and the
+  /// device screen is currently awake and unlocked (so the native floating card
+  /// will be visible without a heads-up notification banner blocking it).
+  static Future<bool> canShowUnobstructedOverlay() async {
+    if (!isSupported) return false;
+    final enabled = await isEnabled();
+    if (!enabled) return false;
+    try {
+      final bool? ready = await _channel.invokeMethod<bool>('canShowUnobstructedOverlay');
+      return ready ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Check whether "Display over other apps" (SYSTEM_ALERT_WINDOW) permission is granted.
@@ -69,9 +88,7 @@ class FloatingOverlayService {
 
   /// Show the floating driver icon widget on top of all other apps.
   static Future<void> showFloatingWidget() async {
-    if (!isSupported) return;
-    final enabled = await isEnabled();
-    if (!enabled) return;
+    if (!isSupported || !_cachedEnabled) return;
     try {
       await _channel.invokeMethod('showFloatingWidget');
     } catch (_) {}
@@ -98,9 +115,7 @@ class FloatingOverlayService {
 
   /// Show an interactive incoming ride/delivery offer card over other apps.
   static Future<void> showRideRequestOverlay(Map<String, dynamic> request) async {
-    if (!isSupported) return;
-    final enabled = await isEnabled();
-    if (!enabled) return;
+    if (!isSupported || !_cachedEnabled) return;
     try {
       await _channel.invokeMethod('showRideRequest', {
         'rideJson': jsonEncode(request),
@@ -210,6 +225,7 @@ class FloatingOverlayService {
   static Future<void> initRideActionHandler(OverlayRideActionHandler handler) async {
     _rideActionHandler = handler;
     if (!isSupported) return;
+    await isEnabled();
     if (!_channelHandlerRegistered) {
       _channelHandlerRegistered = true;
       _channel.setMethodCallHandler((call) async {
