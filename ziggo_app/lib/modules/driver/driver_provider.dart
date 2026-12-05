@@ -188,12 +188,16 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (id <= 0) return false;
     final isFood = parsed['is_food'] == true;
     final isMarket = parsed['is_market'] == true;
-    final alreadyAccepted = isFood
-        ? _activeFoodOrder?['id']?.toString() == id.toString()
-        : isMarket
-            ? _activeMarketOrder?['id']?.toString() == id.toString()
-            : (_activeRide?['id']?.toString() == id.toString() ||
-                _queuedRide?['id']?.toString() == id.toString());
+    final idStr = id.toString();
+    bool alreadyAccepted = false;
+    if (isFood) {
+      alreadyAccepted = _activeFoodOrder?['id']?.toString() == idStr;
+    } else if (isMarket) {
+      alreadyAccepted = _activeMarketOrder?['id']?.toString() == idStr;
+    } else {
+      alreadyAccepted = (_activeRide?['id']?.toString() == idStr) ||
+          (_queuedRide?['id']?.toString() == idStr);
+    }
     if (alreadyAccepted) {
       unawaited(FcmService.instance.cancelRideAlert());
       return true;
