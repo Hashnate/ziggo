@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
+import '../../../core/notifications/merchant_order_alert.dart';
 import '../../../core/widgets/motion.dart';
 import '../../auth/auth_provider.dart';
 import '../../common/screens/merchant_pending_screen.dart';
+import '../../common/widgets/incoming_order_sheet.dart';
 import '../../market_vendor/market_vendor_provider.dart';
 import '../../market_vendor/screens/market_vendor_home_screen.dart';
 import 'restaurant_ads_screen.dart';
@@ -26,20 +30,53 @@ class RestaurantHomeScreen extends StatefulWidget {
 }
 
 class _RestaurantHomeScreenState extends State<RestaurantHomeScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabs;
   bool _bootstrapped = false;
   bool _historyLoaded = false;
   RestaurantProvider? _pingSource;
   int _lastPing = 0;
   int _lastApproval = 0;
+  Timer? _poller;
+  final Set<int> _presented = {};
+  bool _sheetOpen = false;
+
+  static const List<String> _rejectReasons = [
+    'Item out of stock',
+    'Kitchen too busy right now',
+    'Closing early today',
+    'Restaurant is closed',
+    'Other',
+  ];
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
     _tabs.addListener(_maybeLoadHistory);
+    WidgetsBinding.instance.addObserver(this);
+    MerchantOrderAlert.instance.attach('food');
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+    // Backstop for a dropped socket: new orders still show up (and ring)
+    // within 15 s while the app is open.
+    _poller = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final r = context.read<RestaurantProvider>();
+      if (r.isApproved) r.loadOrders();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    final r = context.read<RestaurantProvider>();
+    if (r.isApproved) {
+      r.loadOrders();
+      r.loadTodayStats();
+    }
   }
 
   @override
@@ -49,12 +86,56 @@ class _RestaurantHomeScreenState extends State<RestaurantHomeScreen>
     if (_pingSource != p) {
       _pingSource?.newOrderPing.removeListener(_onNewOrderPing);
       _pingSource?.approvalPing.removeListener(_onApprovalPing);
+      _pingSource?.removeListener(_maybeShowIncoming);
       _pingSource = p;
       _lastPing = p.newOrderPing.value;
       _lastApproval = p.approvalPing.value;
       p.newOrderPing.addListener(_onNewOrderPing);
       p.approvalPing.addListener(_onApprovalPing);
+      p.addListener(_maybeShowIncoming);
     }
+  }
+
+  /// Pops each newly waiting order up with Accept / Reject (oldest first),
+  /// one at a time, the way PickMe shows a restaurant its new orders.
+  void _maybeShowIncoming() {
+    final r = _pingSource;
+    if (!mounted || _sheetOpen || r == null) return;
+    Map<String, dynamic>? next;
+    for (final o in r.pendingOrders.reversed) {
+      final id = o['id'];
+      if (id is int && !_presented.contains(id)) {
+        next = o;
+        break;
+      }
+    }
+    if (next == null) return;
+    final order = next;
+    final id = order['id'] as int;
+    _presented.add(id);
+    _sheetOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _sheetOpen = false;
+        return;
+      }
+      _tabs.animateTo(0);
+      await showIncomingOrderSheet(
+        context,
+        order: order,
+        title: 'New food order',
+        changes: r,
+        stillWaiting: () => r.pendingOrders.any((o) => o['id'] == id),
+        loadDetail: () => r.fetchOrderDetail(id),
+        onAccept: () => r.acceptOrder(id),
+        onReject: (reason) => r.rejectOrder(id, reason: reason),
+        rejectReasons: _rejectReasons,
+        onViewDetails: () => _openOrder(order),
+        acceptedMessage: 'Order accepted — start preparing',
+      );
+      _sheetOpen = false;
+      if (mounted) _maybeShowIncoming();
+    });
   }
 
   void _onApprovalPing() {
@@ -91,35 +172,18 @@ class _RestaurantHomeScreenState extends State<RestaurantHomeScreen>
     final v = _pingSource?.newOrderPing.value ?? 0;
     if (v == _lastPing || !mounted) return;
     _lastPing = v;
-    // Pop to the home if the user is deep inside another route — keeps the
-    // new-order moment loud and unmissable.
+    // The order itself pops up once loadOrders has it (_maybeShowIncoming).
     _tabs.animateTo(0);
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            Icon(Icons.notifications_active_rounded, color: Colors.white),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'New order — check the Pending tab',
-                style: TextStyle(fontWeight: FontWeight.w900),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: AppColors.primary,
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: 4),
-      ),
-    );
   }
 
   @override
   void dispose() {
+    _poller?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    MerchantOrderAlert.instance.detach('food');
     _pingSource?.newOrderPing.removeListener(_onNewOrderPing);
     _pingSource?.approvalPing.removeListener(_onApprovalPing);
+    _pingSource?.removeListener(_maybeShowIncoming);
     _tabs.removeListener(_maybeLoadHistory);
     _tabs.dispose();
     super.dispose();

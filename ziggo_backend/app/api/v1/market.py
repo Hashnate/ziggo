@@ -1010,7 +1010,13 @@ async def accept_market_order(
         await manager.send(
             vendor.owner_id,
             "market_order_update",
-            {"market_order_id": order.id, "status": order.status.value, "driver_id": driver.id},
+            {
+                "market_order_id": order.id,
+                "order_ref": order.order_ref,
+                "status": order.status.value,
+                "driver_id": driver.id,
+                "audience": "merchant",
+            },
         )
 
     return {
@@ -1170,7 +1176,12 @@ async def update_market_order_status(
         await manager.send(
             vendor.owner_id,
             "market_order_update",
-            {"market_order_id": order.id, "status": order.status.value},
+            {
+                "market_order_id": order.id,
+                "order_ref": order.order_ref,
+                "status": order.status.value,
+                "audience": "merchant",
+            },
         )
     if order.driver_id:
         drv_q = await db.execute(select(Driver).where(Driver.id == order.driver_id))
@@ -1200,7 +1211,7 @@ async def cancel_market_order(
     if not customer:
         raise HTTPException(status_code=404, detail="Customer profile not found")
 
-    q = await db.execute(select(MarketOrder).where(MarketOrder.id == order_id))
+    q = await db.execute(select(MarketOrder).where(MarketOrder.id == order_id).with_for_update())
     order = q.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -1277,8 +1288,11 @@ async def cancel_market_order(
             "market_order_update",
             {
                 "market_order_id": order.id,
+                "order_ref": order.order_ref,
                 "status": order.status.value,
                 "reason": "Customer cancelled the order",
+                "audience": "merchant",
+                "message": f"The customer cancelled order {order.order_ref}.",
             },
         )
         db.add(

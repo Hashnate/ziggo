@@ -19,6 +19,7 @@ from ..models import (
     FoodOrder,
     FoodOrderStatus,
     Notification,
+    Restaurant,
     WalletTransaction,
     Driver,
     SystemSettings,
@@ -26,12 +27,35 @@ from ..models import (
 from .ws_manager import manager
 from .gender_service import no_driver_payload, search_timeout_reason
 from .loyalty_service import refund_redeemed_points
-from . import passenger_location_service, route_service
+from . import merchant_order_alerts, passenger_location_service, route_service
 
 # Customer-visible timeout. 5 minutes matches the locked design decision.
 STALE_AFTER_SECONDS = 300
 BOOKING_SEARCH_TIMEOUT_SECONDS = 120
 TICK_SECONDS = 30
+
+
+async def _tell_restaurant(db, order: FoodOrder) -> None:
+    """The order leaves the restaurant's Pending list and its phone stops ringing."""
+    owner_id = (
+        await db.execute(select(Restaurant.owner_id).where(Restaurant.id == order.restaurant_id))
+    ).scalar()
+    if owner_id is None:
+        return
+    message = f"{order.order_ref} was cancelled because it wasn't accepted within {STALE_AFTER_SECONDS // 60} minutes."
+    await manager.send(
+        owner_id,
+        "order_update",
+        {
+            "food_order_id": order.id,
+            "order_ref": order.order_ref,
+            "status": order.status.value,
+            "reason": "auto_cancel",
+            "audience": "merchant",
+            "message": message,
+        },
+    )
+    db.add(Notification(user_id=owner_id, title="Order cancelled", body=message, type="order_update"))
 
 
 async def _check_and_reset_daily_stats(db) -> None:
@@ -122,14 +146,18 @@ async def _run_once() -> None:
         except Exception as e:
             print(f"[auto_cancel] failed to delete finished routes: {e!r}")
 
-    # 1. Sweep stale PENDING food orders
+    # 1. Sweep stale PENDING food orders. FOR UPDATE: a restaurant tapping
+    # Accept at the same moment either goes first (Postgres then re-checks the
+    # status and skips the row) or waits and finds the order cancelled.
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=STALE_AFTER_SECONDS)
     async with AsyncSessionLocal() as db:
         q = await db.execute(
-            select(FoodOrder).where(
+            select(FoodOrder)
+            .where(
                 FoodOrder.status == FoodOrderStatus.PENDING,
                 FoodOrder.created_at < cutoff,
             )
+            .with_for_update()
         )
         stale = q.scalars().all()
         if stale:
@@ -196,9 +224,20 @@ async def _run_once() -> None:
                             type="order_update",
                         )
                     )
+                await _tell_restaurant(db, order)
                 cancelled += 1
             await db.commit()
             print(f"[auto_cancel] cancelled {cancelled} stale PENDING food order(s)")
+
+    async with AsyncSessionLocal() as db:
+        try:
+            reminded = await merchant_order_alerts.remind_pending_orders(
+                db, food_cancel_after_seconds=STALE_AFTER_SECONDS
+            )
+            if reminded:
+                print(f"[auto_cancel] reminded merchants about {reminded} waiting order(s)")
+        except Exception as e:
+            print(f"[auto_cancel] failed to remind merchants: {e!r}")
 
     # 2. Sweep stale SEARCHING ride & delivery bookings older than 2 minutes.
     # The clock starts when dispatch actually began, which for a scheduled ride

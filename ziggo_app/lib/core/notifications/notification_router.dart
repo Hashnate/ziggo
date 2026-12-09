@@ -19,6 +19,8 @@ import '../../modules/driver/screens/driver_earnings_screen.dart';
 import '../../modules/driver/screens/driver_history_screen.dart';
 import '../../modules/driver/screens/driver_notifications_screen.dart';
 import '../../modules/driver/driver_provider.dart';
+import '../../modules/market_vendor/market_vendor_provider.dart';
+import '../../modules/restaurant/restaurant_provider.dart';
 import 'fcm_service.dart';
 
 /// Global navigator key allowing navigation from notification handlers
@@ -42,6 +44,18 @@ class NotificationRouter {
     final body = (data['body'] ?? '').toString();
     final title = (data['title'] ?? '').toString();
     final combinedLower = '$event $title $body'.toLowerCase();
+
+    // ── RESTAURANT / STORE OWNER ────────────────────────────────────────────
+    // Back to the orders screen; the refresh pops any waiting order up with
+    // Accept / Reject and rings until it's answered.
+    if (role == 'restaurant_owner' || role == 'market_owner') {
+      rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+      final restaurant = navContext.read<RestaurantProvider>();
+      final store = navContext.read<MarketVendorProvider>();
+      if (restaurant.hasProfile) unawaited(restaurant.loadOrders());
+      if (store.hasProfile) unawaited(store.loadOrders());
+      return true;
+    }
 
     // ── DRIVER SPECIFIC ROUTING ──────────────────────────────────────────────
     if (role == 'driver') {

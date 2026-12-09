@@ -40,6 +40,7 @@ import 'package:audioplayers/audioplayers.dart';
 import '../network/api_client.dart';
 import '../services/floating_overlay_service.dart';
 import '../storage/token_storage.dart';
+import 'merchant_order_alert.dart';
 import 'notification_router.dart';
 import '../utils/amount_format.dart';
 
@@ -60,6 +61,22 @@ const String _foodAlertChannelId = 'ziggo_food_alerts_v3';
 const String _foodAlertChannelName = 'Food and order alerts';
 const String _foodAlertChannelDesc =
     'Food and market order updates. Plays custom sound.';
+
+// Restaurants' and market stalls' new orders: the order bell, on the alarm
+// stream so it rings through silent mode. Must match MERCHANT_ORDER_CHANNEL in
+// the backend's fcm_service.py.
+const String _merchantOrderChannelId = 'ziggo_merchant_orders_v1';
+const String _merchantOrderChannelName = 'New orders (restaurant / store)';
+const String _merchantOrderChannelDesc =
+    'New orders for your restaurant or store. Rings with the order bell until you accept or reject.';
+
+/// Pushes that mean "a merchant has an order to accept". While the app is open
+/// the merchant screens ring and show the order themselves.
+const Set<String> merchantOrderEvents = {
+  'new_food_order',
+  'new_market_order',
+  'merchant_order_reminder',
+};
 
 // Fixed notification id for the ride-alert so it can be cancelled later. The
 // ride alert plays an INSISTENT (looping) sound, which keeps ringing until the
@@ -712,6 +729,19 @@ class FcmService {
             ),
           );
           await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              _merchantOrderChannelId,
+              _merchantOrderChannelName,
+              description: _merchantOrderChannelDesc,
+              importance: Importance.max,
+              playSound: true,
+              sound: const RawResourceAndroidNotificationSound('order_alert'),
+              audioAttributesUsage: AudioAttributesUsage.alarm,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
+            ),
+          );
+          await androidPlugin.createNotificationChannel(
             const AndroidNotificationChannel(
               _generalAlertChannelId,
               _generalAlertChannelName,
@@ -1101,6 +1131,15 @@ class FcmService {
     // is handled by the system, not this foreground handler).
     if (isRideRequest) return;
 
+    // Same for a merchant's new or waiting order: the merchant screens reload,
+    // ring the order bell and pop the order up. On iOS the system has already
+    // played the tone for this push, so the in-app bell waits for it.
+    if (merchantOrderEvents.contains(event)) {
+      _foregroundEventsController.add(Map<String, dynamic>.from(message.data));
+      if (Platform.isIOS) MerchantOrderAlert.instance.yieldToSystemSound();
+      return;
+    }
+
     final status = (message.data['status'] ?? '').toString().toLowerCase();
     final isTaken = event == 'ride_taken' ||
         event == 'order_taken' ||
@@ -1134,12 +1173,15 @@ class FcmService {
 
     // Cancel alerts should play the standard single notification sound rather than
     // repeating the 3-chime food alert.
+    // Order updates sent to a restaurant / store owner (audience=merchant) use
+    // the normal sound, as the server does for them in the background.
     final isFoodOrMarket = (message.data['is_food'] == 'true' ||
             message.data['is_market'] == 'true' ||
             event == 'food_order_update' ||
             event == 'order_update' ||
             event == 'market_order_update') &&
-        !isCancelled;
+        !isCancelled &&
+        message.data['audience'] != 'merchant';
 
     String channelId;
     String channelName;
@@ -1208,7 +1250,7 @@ class FcmService {
       final lib = await getLibraryDirectory();
       final dir = Directory('${lib.path}/Sounds');
       if (!await dir.exists()) await dir.create(recursive: true);
-      for (final name in const ['ride_alert.caf', 'food_alert.caf']) {
+      for (final name in const ['ride_alert.caf', 'food_alert.caf', 'order_alert.caf']) {
         final data = await rootBundle.load('assets/sounds/$name');
         await File('${dir.path}/$name').writeAsBytes(
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
@@ -1307,6 +1349,20 @@ class FcmService {
         await FloatingOverlayService.hideRideRequestOverlay();
       } catch (_) {}
     }
+  }
+
+  /// Take ringing new-order notifications out of the tray (stopping their
+  /// sound) once the merchant is looking at the app or has answered them.
+  /// Android only: iOS plays the tone once and leaves no way to stop it.
+  Future<void> clearMerchantOrderNotifications() async {
+    if (!Platform.isAndroid || !_firebaseAvailable) return;
+    try {
+      final active = await _local.getActiveNotifications();
+      for (final n in active) {
+        if (n.channelId != _merchantOrderChannelId) continue;
+        await _local.cancel(n.id ?? 0, tag: n.tag);
+      }
+    } catch (_) {}
   }
 
   /// Show a local notification for an incoming chat message.

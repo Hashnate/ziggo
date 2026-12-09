@@ -206,6 +206,8 @@ A `Booking` row with `is_flash=True`. Same state machine, but requires `receiver
 | `customer_location_update` | admins on `/ws/admin/customers` | `booking_id`, `lat`, `lng`, `at`, `customer_id`, `status` (no name or phone) |
 | `customer_location_stopped` | admins on `/ws/admin/customers` | `booking_id` |
 | `route_changed` | both | `booking_id`, `version` — fetch `GET /bookings/{id}/route` again (no push notification) |
+| `new_food_order` / `new_market_order` | restaurant / store owner | `food_order_id` or `market_order_id`, `order_ref`, `items_count`, `final_amount`, customer, address — rings the order bell |
+| `merchant_order_reminder` | restaurant / store owner | `food_order_id` or `market_order_id`, `order_ref`, `minutes_waiting` (+ `minutes_left` for food) — once a minute while unanswered |
 
 Customer dispatch: when a booking is created, **every** available online, approved driver within the search radius gets `new_ride_request` at once (`find_all_nearby_drivers`). Rides go only to the booked vehicle type, flash and courier parcels to any type, and a driver about to finish a nearby trip can get a ride as a back-to-back request. The first to accept (`POST /bookings/{id}/accept`) wins, and the others get `ride_taken`.
 
@@ -225,6 +227,16 @@ Customer dispatch: when a booking is created, **every** available online, approv
 - The driver app shows it as a green "Customer | updated N s ago" marker beside the pickup (`DriverProvider.passengerLocation`), hidden after 60 s.
 - **Admin Customer Map** (`/admin/customer-map`, [customer_map_service.py](ziggo_backend/app/services/customer_map_service.py)), superadmin and admin only (data entry is refused, and so is its WebSocket). Active trips are drawn at the fresh shared point, else the pickup, or the driver once under way. Every other customer who has booked sits at the pickup of the latest booking, coloured by a 0-100 score of how recently the last ride (not parcel) was completed: 100 today, 0 at `SCORE_DAYS` (60) days or never. The feed has no phones; `POST /admin/customer-map/customers/{id}/phone` returns one and writes `admin_phone_reveals` (who, which customer, booking, when), which super admins see on the page.
 - Staging checks: `deploy/staging/customer_location_checks.py`, `deploy/staging/customer_map_checks.py`.
+
+### Restaurant and market new-order alerts (see [merchant_order_alerts.py](ziggo_backend/app/services/merchant_order_alerts.py))
+
+- A new order rings the owner's phone with the **order bell** (`order_alert.mp3` / `.caf`, a counter-bell "ding-ding", not the driver's ride alarm) on its own Android channel `ziggo_merchant_orders_v1` (alarm stream, rings through silent mode). Backend: `fcm_service.MERCHANT_ORDER_EVENTS`; app: `merchantOrderEvents` in `fcm_service.dart`. Apps from before the channel existed fall back to the default channel and sound.
+- While an order is unanswered the auto-cancel sweep sends `merchant_order_reminder` once a minute for 5 minutes. Food orders are auto-cancelled at 5 minutes (`auto_cancel.STALE_AFTER_SECONDS`) and the owner is told; market orders have no auto-cancel and just stop reminding.
+- In the app, [MerchantOrderAlert](ziggo_app/lib/core/notifications/merchant_order_alert.dart) loops the bell while the merchant home screen is open and orders wait (up to 5 minutes each), and each new waiting order pops up in [incoming_order_sheet.dart](ziggo_app/lib/modules/common/widgets/incoming_order_sheet.dart) with Accept / Reject. In the background the pushes ring instead; opening the app clears them from the tray.
+- Every push to an owner carries a per-order tag (`merchant_food_<id>` / `merchant_market_<id>`) so reminders and the cancel notice replace each other. Order updates sent to an owner set `audience: "merchant"` for owner wording and the normal sound.
+- **Customers can't cancel food orders** (as on PickMe): `POST /food/orders/{id}/cancel` answers 403. Market orders can still be cancelled by the customer while pending.
+- Accept / Reject lock the order row (`with_for_update`), as does the auto-cancel sweep, so they can't both win. A second Accept, or a Reject of a cancelled order, is a no-op; Accept on a cancelled order is a 409 naming the reason. Reject refunds wallet and redeemed points.
+- Tests: `tests/test_merchant_order_alerts.py`.
 
 ### Database
 

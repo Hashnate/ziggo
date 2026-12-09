@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -6,9 +7,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/network/api_client.dart';
 import '../../core/network/ws_client.dart';
+import '../../core/notifications/fcm_service.dart';
+import '../../core/notifications/merchant_order_alert.dart';
 import '../../core/payments/ipay_service.dart';
 import 'package:flutter/material.dart';
-import 'package:audioplayers/audioplayers.dart';
 
 /// State + API for the market-vendor portal. Mirrors RestaurantProvider but
 /// targets `/market/vendor/*` endpoints. The vendor account is pre-created by
@@ -48,6 +50,8 @@ class MarketVendorProvider extends ChangeNotifier {
 
   bool _loadingOrders = false;
   bool get loadingOrders => _loadingOrders;
+  bool _loadAgain = false;
+  StreamSubscription<Map<String, dynamic>>? _pushSub;
 
   Map<String, dynamic>? _todayStats;
   Map<String, dynamic>? get todayStats => _todayStats;
@@ -70,6 +74,16 @@ class MarketVendorProvider extends ChangeNotifier {
   Future<void> bootstrap(String token) async {
     _ws.connect(token);
     _ws.events.listen(_onWsEvent);
+    // A push that arrives while the app is open (e.g. the socket is
+    // reconnecting) is handled like the socket event.
+    _pushSub ??= FcmService.instance.onForegroundEvent.listen((data) {
+      final event = data['event'];
+      if (event == 'new_market_order' ||
+          event == 'merchant_order_reminder' ||
+          event == 'market_order_update') {
+        _onWsEvent({'event': event, 'data': data});
+      }
+    });
     await loadProfile();
     if (isApproved) {
       await loadOrders();
@@ -86,11 +100,15 @@ class MarketVendorProvider extends ChangeNotifier {
       return;
     }
     if (event == 'new_market_order') {
+      // The order bell (MerchantOrderAlert) rings once loadOrders sees it.
       HapticFeedback.heavyImpact();
-      AudioPlayer().play(AssetSource('sounds/ride_alert.mp3'));
       newOrderPing.value = newOrderPing.value + 1;
       loadOrders();
       loadTodayStats();
+      return;
+    }
+    if (event == 'merchant_order_reminder') {
+      loadOrders();
       return;
     }
     if (event == 'market_order_update') {
@@ -140,7 +158,11 @@ class MarketVendorProvider extends ChangeNotifier {
   }
 
   Future<void> loadOrders() async {
-    if (_loadingOrders) return;
+    if (_loadingOrders) {
+      // A new order can land while a refresh is in flight; refresh once more.
+      _loadAgain = true;
+      return;
+    }
     _loadingOrders = true;
     notifyListeners();
     try {
@@ -154,11 +176,16 @@ class MarketVendorProvider extends ChangeNotifier {
       );
       _pendingOrders = List<Map<String, dynamic>>.from(pendingResp.data as List);
       _activeOrders = List<Map<String, dynamic>>.from(activeResp.data as List);
+      MerchantOrderAlert.instance.update('market', _pendingOrders);
     } on DioException {
       // ignore
     } finally {
       _loadingOrders = false;
       notifyListeners();
+    }
+    if (_loadAgain) {
+      _loadAgain = false;
+      await loadOrders();
     }
   }
 
@@ -225,6 +252,8 @@ class MarketVendorProvider extends ChangeNotifier {
       await loadTodayStats();
       return null;
     } on DioException catch (e) {
+      // The order may have changed under us (cancelled, answered elsewhere).
+      unawaited(loadOrders());
       return e.response?.data?['detail']?.toString() ?? e.message ?? 'Failed';
     }
   }
@@ -561,6 +590,7 @@ class MarketVendorProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _pushSub?.cancel();
     _ws.dispose();
     newOrderPing.dispose();
     noRidersPing.dispose();

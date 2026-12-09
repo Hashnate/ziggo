@@ -107,6 +107,24 @@ _SILENT_DATA_EVENTS = {
     "market_order_taken",
 }
 
+# A restaurant or market stall's new and still-unanswered orders ring with the
+# merchant order bell on their own channel, never the driver's ride alarm. The
+# app creates this channel (sound order_alert, alarm stream). Apps from before
+# it existed fall back to the manifest's default channel, so they still get a
+# notification with the normal sound.
+MERCHANT_ORDER_EVENTS = {"new_food_order", "new_market_order", "merchant_order_reminder"}
+MERCHANT_ORDER_CHANNEL = "ziggo_merchant_orders_v1"
+MERCHANT_ORDER_SOUND = "order_alert"
+
+
+def merchant_tag(payload: dict) -> Optional[str]:
+    """One tray entry per order: a reminder or the cancel notice replaces it."""
+    if payload.get("food_order_id"):
+        return f"merchant_food_{payload['food_order_id']}"
+    if payload.get("market_order_id"):
+        return f"merchant_market_{payload['market_order_id']}"
+    return None
+
 
 async def _send_to_token(
     token: str,
@@ -127,18 +145,24 @@ async def _send_to_token(
     event = (data or {}).get("event")
     status = str((data or {}).get("status", "")).lower()
     is_cancelled = status in ("cancelled", "canceled") or bool(event and "cancel" in str(event).lower())
-    urgent = (event in _URGENT_EVENTS) and not is_cancelled
+    merchant_alarm = event in MERCHANT_ORDER_EVENTS
+    for_merchant = merchant_alarm or (data or {}).get("audience") == "merchant"
+    urgent = (event in _URGENT_EVENTS) and not is_cancelled and not for_merchant
     is_food = event in {
         "food_order_update",
         "order_update",
         "market_order_update",
     }
 
-    # iOS: the app installs ride_alert.caf / food_alert.caf into its
-    # Library/Sounds folder at launch (FcmService._installIosNotificationSounds),
+    # iOS: the app installs ride_alert.caf / food_alert.caf / order_alert.caf
+    # into its Library/Sounds folder at launch (FcmService._installIosNotificationSounds),
     # which is where APNs looks for custom sounds. Older builds without the
     # files just get the default tone — APNs falls back rather than failing.
-    if urgent:
+    if merchant_alarm:
+        android_sound = MERCHANT_ORDER_SOUND
+        android_channel = MERCHANT_ORDER_CHANNEL
+        ios_sound = f"{MERCHANT_ORDER_SOUND}.caf"
+    elif urgent:
         if is_food:
             android_sound = "food_alert"
             android_channel = "ziggo_food_alerts_v3"
@@ -208,6 +232,9 @@ async def _send_to_token(
         apns_headers = {"apns-priority": "10"}
         if offer_collapse_id:
             apns_headers["apns-collapse-id"] = offer_collapse_id
+        tag = merchant_tag(payload_data) if for_merchant else None
+        if tag:
+            apns_headers["apns-collapse-id"] = tag
         msg = messaging.Message(
             token=token,
             notification=messaging.Notification(title=title, body=body),
@@ -219,8 +246,9 @@ async def _send_to_token(
                     sound=android_sound,
                     # Channel id — once created, the channel's sound is fixed.
                     channel_id=android_channel,
-                    priority="high" if not urgent else "max",
+                    priority="max" if (urgent or merchant_alarm) else "high",
                     visibility="public",
+                    tag=tag,
                 ),
             ),
             apns=messaging.APNSConfig(
@@ -519,6 +547,34 @@ def _format(event: str, payload: dict) -> tuple[str, str]:
         sender = payload.get("sender_type", "User").capitalize()
         message = payload.get("message", "Sent you a message")
         return (f"New message from {sender}", message)
+    if event in ("new_food_order", "new_market_order"):
+        title = "New food order" if event == "new_food_order" else "New market order"
+        bits = []
+        items = int(payload.get("items_count") or 0)
+        if items:
+            bits.append(f"{items} item{'' if items == 1 else 's'}")
+        if payload.get("final_amount") is not None:
+            bits.append(f"Rs.{int(float(payload['final_amount'])):,}")
+        if payload.get("order_ref"):
+            bits.append(str(payload["order_ref"]))
+        summary = " • ".join(bits)
+        return (title, f"{summary}. Tap to accept or reject." if summary else "Tap to accept or reject.")
+    if event == "merchant_order_reminder":
+        ref = payload.get("order_ref") or "An order"
+        body = f"{ref} is waiting. Accept or reject it"
+        left = payload.get("minutes_left")
+        if left:
+            body += f" — it is cancelled in {int(left)} min."
+        else:
+            body += "."
+        return ("Order waiting for you", body)
+    if payload.get("audience") == "merchant" and event in ("order_update", "market_order_update"):
+        ref = payload.get("order_ref")
+        label = f"Order {ref}" if ref else "An order"
+        status = str(payload.get("status", "")).lower()
+        if status in ("cancelled", "canceled"):
+            return ("Order cancelled", payload.get("message") or f"{label} was cancelled.")
+        return ("Order update", f"{label} is now {status.replace('_', ' ')}.")
     if event in ("food_order_update", "order_update"):
         status = payload.get("status", "")
         if str(status).lower() in ("cancelled", "canceled"):

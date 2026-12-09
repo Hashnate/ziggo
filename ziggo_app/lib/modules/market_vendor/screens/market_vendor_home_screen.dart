@@ -5,9 +5,11 @@ import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
+import '../../../core/notifications/merchant_order_alert.dart';
 import '../../../core/widgets/motion.dart';
 import '../../auth/auth_provider.dart';
 import '../../common/screens/merchant_pending_screen.dart';
+import '../../common/widgets/incoming_order_sheet.dart';
 import '../../restaurant/widgets/image_picker_tile.dart';
 import '../market_vendor_provider.dart';
 import 'market_vendor_earnings_screen.dart';
@@ -36,6 +38,16 @@ class _MarketVendorHomeScreenState extends State<MarketVendorHomeScreen>
   MarketVendorProvider? _pingSource;
   int _lastPing = 0;
   Timer? _poller;
+  final Set<int> _presented = {};
+  bool _sheetOpen = false;
+
+  static const List<String> _rejectReasons = [
+    'Out of stock',
+    'Store too busy right now',
+    'Closing early today',
+    'Store is closed',
+    'Other',
+  ];
 
   @override
   void initState() {
@@ -43,12 +55,16 @@ class _MarketVendorHomeScreenState extends State<MarketVendorHomeScreen>
     _tabs = TabController(length: 3, vsync: this);
     _tabs.addListener(_maybeLoadHistory);
     WidgetsBinding.instance.addObserver(this);
+    MerchantOrderAlert.instance.attach('market');
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
     // Safety-net poll: WS push can drop silently on Flutter Web when the
     // browser throttles a background tab. Polling every 15s guarantees the
     // pending count stays fresh without relying solely on push.
     _poller = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (!mounted) return;
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
       final p = context.read<MarketVendorProvider>();
       if (p.hasProfile) {
         p.loadOrders();
@@ -77,11 +93,55 @@ class _MarketVendorHomeScreenState extends State<MarketVendorHomeScreen>
     if (_pingSource != p) {
       _pingSource?.newOrderPing.removeListener(_onNewOrderPing);
       _pingSource?.noRidersPing.removeListener(_onNoRidersPing);
+      _pingSource?.removeListener(_maybeShowIncoming);
       _pingSource = p;
       _lastPing = p.newOrderPing.value;
       p.newOrderPing.addListener(_onNewOrderPing);
       p.noRidersPing.addListener(_onNoRidersPing);
+      p.addListener(_maybeShowIncoming);
     }
+  }
+
+  /// Pops each newly waiting order up with Accept / Reject (oldest first),
+  /// one at a time, the way PickMe shows a store its new orders.
+  void _maybeShowIncoming() {
+    final p = _pingSource;
+    if (!mounted || _sheetOpen || p == null) return;
+    Map<String, dynamic>? next;
+    for (final o in p.pendingOrders.reversed) {
+      final id = o['id'];
+      if (id is int && !_presented.contains(id)) {
+        next = o;
+        break;
+      }
+    }
+    if (next == null) return;
+    final order = next;
+    final id = order['id'] as int;
+    _presented.add(id);
+    _sheetOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _sheetOpen = false;
+        return;
+      }
+      _tabs.animateTo(0);
+      await showIncomingOrderSheet(
+        context,
+        order: order,
+        title: 'New market order',
+        changes: p,
+        stillWaiting: () => p.pendingOrders.any((o) => o['id'] == id),
+        loadDetail: () => p.fetchOrderDetail(id),
+        onAccept: () => p.acceptOrder(id),
+        onReject: (reason) => p.rejectOrder(id, reason: reason),
+        rejectReasons: _rejectReasons,
+        onViewDetails: () => _openOrder(order),
+        acceptedMessage: 'Order accepted — start packing',
+      );
+      _sheetOpen = false;
+      if (mounted) _maybeShowIncoming();
+    });
   }
 
   void _onNoRidersPing() {
@@ -131,35 +191,18 @@ class _MarketVendorHomeScreenState extends State<MarketVendorHomeScreen>
     final v = _pingSource?.newOrderPing.value ?? 0;
     if (v == _lastPing || !mounted) return;
     _lastPing = v;
+    // The order itself pops up once loadOrders has it (_maybeShowIncoming).
     _tabs.animateTo(0);
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            Icon(Icons.notifications_active_rounded, color: Colors.white),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'New market order — check the Pending tab',
-                style: TextStyle(fontWeight: FontWeight.w900),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: AppColors.primary,
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: 4),
-      ),
-    );
   }
 
   @override
   void dispose() {
     _poller?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    MerchantOrderAlert.instance.detach('market');
     _pingSource?.newOrderPing.removeListener(_onNewOrderPing);
     _pingSource?.noRidersPing.removeListener(_onNoRidersPing);
+    _pingSource?.removeListener(_maybeShowIncoming);
     _tabs.removeListener(_maybeLoadHistory);
     _tabs.dispose();
     super.dispose();

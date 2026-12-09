@@ -40,6 +40,7 @@ from ...schemas.market_schema import (
     ProductUpdate,
 )
 from ...services.auth_service import require_role
+from ...services.loyalty_service import refund_redeemed_points
 from ...services.matching_service import find_all_nearby_drivers
 from ...services.ws_manager import manager
 from ...services import market_delivery_service as delivery
@@ -641,12 +642,17 @@ async def list_my_orders(
 
 
 async def _load_owner_scoped_order(
-    db: AsyncSession, user: User, order_id: int
+    db: AsyncSession, user: User, order_id: int, *, lock: bool = False
 ) -> tuple[MarketVendor, MarketOrder]:
+    """`lock` holds the row until commit, so the vendor's accept/reject and the
+    customer's cancel can't both win."""
     v = await _get_owned_vendor(db, user)
     if v is None:
         raise HTTPException(status_code=404, detail="Vendor account not found")
-    q = await db.execute(select(MarketOrder).where(MarketOrder.id == order_id))
+    stmt = select(MarketOrder).where(MarketOrder.id == order_id)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    q = await db.execute(stmt)
     o = q.scalars().first()
     if not o:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -733,12 +739,12 @@ async def accept_order(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_role("market_owner", "restaurant_owner")),
 ):
-    _, o = await _load_owner_scoped_order(db, user, order_id)
+    _, o = await _load_owner_scoped_order(db, user, order_id, lock=True)
+    if o.status == MarketOrderStatus.CANCELLED:
+        why = (o.cancellation_reason or "it was cancelled").rstrip(".")
+        raise HTTPException(status_code=409, detail=f"Order {o.order_ref} can't be accepted any more: {why}.")
     if o.status != MarketOrderStatus.PENDING:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot accept an order in status {o.status.value}",
-        )
+        return {"ok": True, "status": o.status.value}
     o.status = MarketOrderStatus.CONFIRMED
     o.confirmed_at = datetime.now(timezone.utc)
     await db.commit()
@@ -771,16 +777,21 @@ async def reject_order(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_role("market_owner", "restaurant_owner")),
 ):
-    _, o = await _load_owner_scoped_order(db, user, order_id)
+    _, o = await _load_owner_scoped_order(db, user, order_id, lock=True)
+    if o.status == MarketOrderStatus.CANCELLED:
+        return {"ok": True, "status": o.status.value}
     if o.status != MarketOrderStatus.PENDING:
         raise HTTPException(
             status_code=400,
-            detail=f"Cannot reject an order in status {o.status.value}",
+            detail=f"Order {o.order_ref} is already accepted, so it can't be rejected.",
         )
     reason = (body.get("reason") or "Vendor unable to accept").strip()
     o.status = MarketOrderStatus.CANCELLED
     o.cancellation_reason = reason
     await _refund_wallet_if_needed(db, o, reason="vendor rejected")
+    await refund_redeemed_points(
+        db, o, source_kind="market_order", description=f"Refund — {o.order_ref} rejected by the store"
+    )
     await db.commit()
     await db.refresh(o)
 

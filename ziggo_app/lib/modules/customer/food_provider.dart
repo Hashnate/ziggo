@@ -380,20 +380,6 @@ class FoodProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> cancelOrder(int orderId, {String? reason}) async {
-    try {
-      await ApiClient.instance.dio.post(
-        '/food/orders/$orderId/cancel',
-        data: reason != null ? {'reason': reason} : null,
-      );
-      return true;
-    } on DioException catch (e) {
-      _error = e.response?.data?['detail']?.toString() ?? e.message;
-      notifyListeners();
-      return false;
-    }
-  }
-
   Future<bool> rateOrder(int orderId, int rating, {String? feedback}) async {
     try {
       await ApiClient.instance.dio.post(

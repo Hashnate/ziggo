@@ -39,6 +39,7 @@ from ...schemas.restaurant_schema import (
     RestaurantProfileResponse,
 )
 from ...services.auth_service import require_role
+from ...services.loyalty_service import refund_redeemed_points
 from ...services.ws_manager import manager
 
 router = APIRouter()
@@ -323,14 +324,18 @@ async def _refund_wallet_if_needed(
 
 
 async def _load_owner_scoped_order(
-    db: AsyncSession, user: User, order_id: int
+    db: AsyncSession, user: User, order_id: int, *, lock: bool = False
 ) -> tuple[Restaurant, FoodOrder]:
     """Load the order + verify the caller actually owns the restaurant. 403s
-    if the order belongs to someone else's restaurant."""
+    if the order belongs to someone else's restaurant. `lock` holds the row
+    until commit, so accept/reject and the auto-cancel sweep can't both win."""
     r = await _get_owned_restaurant(db, user)
     if r is None:
         raise HTTPException(status_code=404, detail="Register your restaurant first")
-    q = await db.execute(select(FoodOrder).where(FoodOrder.id == order_id))
+    stmt = select(FoodOrder).where(FoodOrder.id == order_id)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    q = await db.execute(stmt)
     o = q.scalars().first()
     if not o:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -339,19 +344,24 @@ async def _load_owner_scoped_order(
     return r, o
 
 
+def _no_longer_open(o: FoodOrder) -> str:
+    why = (o.cancellation_reason or "it was cancelled").rstrip(".")
+    return f"Order {o.order_ref} can't be accepted any more: {why}."
+
+
 @router.post("/orders/{order_id}/accept")
 async def accept_order(
     order_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_role("restaurant_owner")),
 ):
-    """PENDING → CONFIRMED. Restaurant has agreed to cook the order."""
-    _, o = await _load_owner_scoped_order(db, user, order_id)
+    """PENDING → CONFIRMED. Restaurant has agreed to cook the order. Accepting
+    an order that's already accepted (double tap, second phone) is a no-op."""
+    _, o = await _load_owner_scoped_order(db, user, order_id, lock=True)
+    if o.status == FoodOrderStatus.CANCELLED:
+        raise HTTPException(status_code=409, detail=_no_longer_open(o))
     if o.status != FoodOrderStatus.PENDING:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot accept an order in status {o.status.value}",
-        )
+        return {"ok": True, "status": o.status.value}
     o.status = FoodOrderStatus.CONFIRMED
     o.confirmed_at = datetime.now(timezone.utc)
     await db.commit()
@@ -385,17 +395,23 @@ async def reject_order(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_role("restaurant_owner")),
 ):
-    """PENDING → CANCELLED + wallet refund + customer notification."""
-    _, o = await _load_owner_scoped_order(db, user, order_id)
+    """PENDING → CANCELLED + wallet and points refund + customer notification.
+    Rejecting an order that's already cancelled is a no-op."""
+    _, o = await _load_owner_scoped_order(db, user, order_id, lock=True)
+    if o.status == FoodOrderStatus.CANCELLED:
+        return {"ok": True, "status": o.status.value}
     if o.status != FoodOrderStatus.PENDING:
         raise HTTPException(
             status_code=400,
-            detail=f"Cannot reject an order in status {o.status.value}",
+            detail=f"Order {o.order_ref} is already accepted, so it can't be rejected.",
         )
     reason = (body.get("reason") or "Restaurant unable to accept").strip()
     o.status = FoodOrderStatus.CANCELLED
     o.cancellation_reason = reason
     await _refund_wallet_if_needed(db, o, reason="restaurant rejected")
+    await refund_redeemed_points(
+        db, o, source_kind="food_order", description=f"Refund — {o.order_ref} rejected by the restaurant"
+    )
     await db.commit()
     await db.refresh(o)
 

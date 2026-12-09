@@ -141,131 +141,6 @@ class _FoodTrackingScreenState extends State<FoodTrackingScreen> {
     );
   }
 
-  Future<void> _showCancelConfirmation(BuildContext context) async {
-    final TextEditingController reasonController = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppStyles.radiusMd)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AppColors.error.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.cancel_rounded,
-                        color: AppColors.error, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  const Text('Cancel Order',
-                      style: TextStyle(
-                          fontWeight: FontWeight.w900, fontSize: 18)),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Are you sure you want to cancel this order?\nThis action cannot be undone.',
-                style: TextStyle(color: AppColors.textSecondary, height: 1.5),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: reasonController,
-                decoration: InputDecoration(
-                  labelText: 'Reason (optional)',
-                  hintText: 'e.g., changed my mind',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppStyles.radiusSm),
-                    borderSide: const BorderSide(color: AppColors.cardBorder),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppStyles.radiusSm),
-                    borderSide: const BorderSide(color: AppColors.cardBorder),
-                  ),
-                ),
-                maxLength: 200,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(AppStyles.radiusSm)),
-                      ),
-                      child: const Text('KEEP ORDER',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              color: AppColors.textSecondary)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.error,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(AppStyles.radiusSm)),
-                        elevation: 0,
-                      ),
-                      child: const Text('CANCEL',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white)),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (confirmed == true && mounted) {
-      final orderId = _order?['id'] as int?;
-      if (orderId == null) return;
-      final reason = reasonController.text.trim();
-      final ok = await context.read<FoodProvider>().cancelOrder(
-            orderId,
-            reason: reason.isNotEmpty ? reason : 'Customer cancelled the order',
-          );
-      if (mounted) {
-        if (ok) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Order cancelled successfully.')),
-          );
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(builder: (_) => const FoodHomeScreen()),
-            (route) => route.isFirst,
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(
-                    context.read<FoodProvider>().error ??
-                        'Failed to cancel order.')),
-          );
-        }
-      }
-    }
-  }
-
   static const List<_Step> _steps = [
     _Step('pending', 'Order Placed', Icons.receipt_long_rounded),
     _Step('confirmed', 'Confirmed', Icons.check_circle_rounded),
@@ -330,11 +205,9 @@ class _FoodTrackingScreenState extends State<FoodTrackingScreen> {
                         const SizedBox(height: 16),
                       ],
 
-                      // ── Cancel button (only when pending) ──
+                      // ── Food orders can't be cancelled (as on PickMe) ──
                       if (status == 'pending') ...[
-                        _CancelButton(
-                          onPressed: () => _showCancelConfirmation(context),
-                        ),
+                        const _NoCancelNote(),
                         const SizedBox(height: 8),
                       ],
 
@@ -880,39 +753,38 @@ class _InfoCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────
-//  Cancel button
+//  While waiting for the restaurant
 // ─────────────────────────────────────────────
-class _CancelButton extends StatelessWidget {
-  final VoidCallback onPressed;
-  const _CancelButton({required this.onPressed});
+class _NoCancelNote extends StatelessWidget {
+  const _NoCancelNote();
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onPressed,
-      child: Container(
-        height: 56,
-        decoration: BoxDecoration(
-          color: AppColors.error.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(AppStyles.radiusMd),
-          border: Border.all(color: AppColors.error.withOpacity(0.3)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: const [
-            Icon(Icons.cancel_rounded, color: AppColors.error, size: 20),
-            SizedBox(width: 8),
-            Text(
-              'CANCEL ORDER',
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _kOrangeLight,
+        borderRadius: BorderRadius.circular(AppStyles.radiusMd),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline_rounded, color: _kOrangeDark, size: 20),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              "Waiting for the restaurant to accept your order. Orders can't be "
+              "cancelled once placed. If the restaurant doesn't accept within "
+              '5 minutes, the order is cancelled automatically.',
               style: TextStyle(
-                color: AppColors.error,
-                fontWeight: FontWeight.w900,
-                fontSize: 14,
-                letterSpacing: 0.6,
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                height: 1.35,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
