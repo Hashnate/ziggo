@@ -1204,7 +1204,7 @@ class _DriverRegistrationScreenState extends State<DriverRegistrationScreen> {
         ),
         const SizedBox(height: 6),
         const Text(
-          'Must match your NIC. Lady-driver rides go to women who drive a Scooter.',
+          'Must match your NIC. Lady-driver rides go to female drivers.',
           style: TextStyle(fontSize: 11, color: AppColors.textTertiary, fontWeight: FontWeight.w600),
         ),
       ],

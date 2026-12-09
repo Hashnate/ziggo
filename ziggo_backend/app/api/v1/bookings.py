@@ -49,10 +49,9 @@ from ...services.gender_service import (
     FEMALE,
     LADY_DRIVER_FEMALE_ONLY,
     LADY_DRIVER_RIDES_ONLY,
-    LADY_DRIVER_SCOOTER_ONLY,
     female_passengers_only,
-    is_lady_driver_service,
     is_passenger_trip,
+    is_scooter_service,
     no_driver_payload,
     refusal_for_driver,
     search_timeout_reason,
@@ -610,7 +609,7 @@ async def estimate_fare(
     # FareEstimateResponse doesn't carry rental_hours/hourly_rate; strip them.
     fare.pop("hourly_rate", None)
     fare.pop("rental_hours", None)
-    if req.lady_driver and is_passenger_trip(req.is_flash, req.is_courier) and is_lady_driver_service(req.service_type):
+    if req.lady_driver and is_passenger_trip(req.is_flash, req.is_courier):
         fare["lady_drivers_nearby"] = await _lady_drivers_nearby(
             db, req.pickup_lat, req.pickup_lng, req.service_type, req.is_rental, user.gender)
     return FareEstimateResponse(service_type=req.service_type, **fare)
@@ -651,8 +650,6 @@ async def estimate_fare_bulk(
     )
     if req.lady_driver and is_passenger_trip(req.is_flash, req.is_courier):
         for st, r in results.items():
-            if not is_lady_driver_service(st):
-                continue
             r["lady_drivers_nearby"] = await _lady_drivers_nearby(
                 db, req.pickup_lat, req.pickup_lng, st, req.is_rental, user.gender)
     return results
@@ -717,8 +714,6 @@ async def create_booking(
     if req.lady_driver:
         if not is_passenger_trip(req.is_flash, req.is_courier):
             raise HTTPException(status_code=400, detail=LADY_DRIVER_RIDES_ONLY)
-        if not is_lady_driver_service(req.service_type):
-            raise HTTPException(status_code=400, detail=LADY_DRIVER_SCOOTER_ONLY)
         if user.gender != FEMALE:
             raise HTTPException(status_code=400, detail=LADY_DRIVER_FEMALE_ONLY)
 
@@ -858,7 +853,7 @@ async def create_booking(
         scheduled_at=req.scheduled_time,
         scheduled_dispatch_sent=False,
         lady_driver_requested=bool(req.lady_driver),
-        include_bikes=bool(req.include_bikes and not req.lady_driver and is_lady_driver_service(req.service_type)
+        include_bikes=bool(req.include_bikes and not req.lady_driver and is_scooter_service(req.service_type)
                            and is_passenger_trip(req.is_flash, req.is_courier)),
     )
     db.add(booking)
@@ -2001,7 +1996,7 @@ async def switch_to_any_driver(
         raise HTTPException(status_code=409, detail="This ride is no longer looking for a driver")
     if b.lady_driver_requested:
         b.lady_driver_requested = False
-        b.include_bikes = is_lady_driver_service(b.service_type)
+        b.include_bikes = is_scooter_service(b.service_type)
         if b.scheduled_at is not None and not b.scheduled_dispatch_sent:
             await db.commit()
         else:

@@ -450,7 +450,7 @@ async def drivers_for_customer(
     passenger_trip: bool,
 ) -> List[Driver]:
     """Drop the drivers this ride may not be offered to: men when a lady driver was
-    asked for, and lady Scooter drivers on "female passengers only" when the customer
+    asked for, and lady drivers on "female passengers only" when the customer
     isn't female (Phase 2, feature 03). Parcels pass through unchanged."""
     if not passenger_trip or not drivers:
         return list(drivers)

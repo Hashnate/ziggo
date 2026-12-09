@@ -24,7 +24,6 @@ from app.config import settings
 from app.database import get_db
 from app.services import customer_map_service, maps_service, route_service
 from app.services.gender_service import (
-    LADY_DRIVER_SERVICE,
     apply_nic_gender,
     female_passengers_only,
     gender_from_nic,
@@ -707,8 +706,7 @@ async def admin_dashboard(
     )
 
 
-DRIVER_GENDER_FILTERS = ("lady", "female", "male", "unknown")
-_on_scooter = func.lower(func.trim(Driver.vehicle_type)) == LADY_DRIVER_SERVICE
+DRIVER_GENDER_FILTERS = ("female", "male", "unknown")
 
 DRIVER_REQUIRED_FIELDS = [
     ("full_name", "Full Name", lambda d, u: bool(u and u.full_name and u.full_name.strip())),
@@ -760,10 +758,9 @@ def calculate_driver_completion(driver, user, uploaded_doc_types: set):
 
 
 def _driver_gender_clause(gender: str):
-    """Drivers-page gender filter; "unknown" finds drivers whose NIC couldn't be read and
-    "lady" the women on a Scooter, who are the ones offered lady-driver rides."""
-    if gender == "lady":
-        return and_(User.gender == "female", _on_scooter)
+    """Drivers-page gender filter; "unknown" finds drivers whose NIC couldn't be read."""
+    if gender in ("female", "lady"):
+        return User.gender == "female"
     if gender == "unknown":
         return User.gender.is_(None)
     if gender in DRIVER_GENDER_FILTERS:
@@ -787,6 +784,8 @@ async def admin_drivers(
 
     limit = 50
     offset = (page - 1) * limit
+    if gender == "lady":
+        gender = "female"
     if gender not in DRIVER_GENDER_FILTERS:
         gender = "all"
 
@@ -839,7 +838,7 @@ async def admin_drivers(
                 func.count(Driver.id).filter(Driver.female_passengers_only == True),  # noqa: E712
             )
             .join(User, Driver.user_id == User.id)
-            .where(is_submitted_driver, User.gender == "female", _on_scooter)
+            .where(is_submitted_driver, User.gender == "female")
         )
     ).one()
 

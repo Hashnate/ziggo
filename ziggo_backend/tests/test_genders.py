@@ -1,8 +1,9 @@
 """Genders for the lady-driver option (Phase 2, feature 03, stage A).
 
-Drivers get theirs from the NIC, customers choose once in the app, and an admin
-can correct either. A driver can ask for female passengers only if she is female
-and rides a Scooter, the only vehicle lady drivers use.
+Drivers get theirs from the NIC (or choose at sign-up when the NIC can't be read),
+customers choose once in the app, and an admin can correct either. Any female
+driver is a lady driver regardless of vehicle type and can ask for female
+passengers only.
 """
 from types import SimpleNamespace
 
@@ -11,18 +12,35 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 import app.models  # noqa: F401  (registers every table for create_all)
+from app.api.v1.bookings import create_booking, estimate_fare, estimate_fare_bulk, switch_to_any_driver
 from app.api.v1.customer import update_profile
 from app.api.v1.driver import FemalePassengersOnlyRequest, set_female_passengers_only
 from app.database import AsyncSessionLocal, Base, engine
-from app.models import Customer, Driver, DriverStatus, User, UserRole
-from app.schemas import UserUpdate
+from app.models import (
+    Booking,
+    BookingDispatchLog,
+    BookingStatus,
+    Customer,
+    Driver,
+    DriverStatus,
+    FareSetting,
+    Notification,
+    SystemSettings,
+    User,
+    UserRole,
+)
+from app.schemas import BookingCreate, BulkFareEstimateRequest, FareEstimateRequest, UserUpdate
 from app.services.gender_service import (
     FEMALE_PASSENGERS_ONLY,
     LADY_DRIVER_REQUESTED,
+    NO_LADY_DRIVER_MESSAGE,
+    NO_LADY_SCOOTER_MESSAGE,
     apply_driver_gender,
     apply_nic_gender,
+    female_passengers_only,
     gender_from_nic,
-    is_lady_driver_service,
+    is_scooter_service,
+    no_driver_payload,
     refusal_for_driver,
     set_admin_gender,
 )
@@ -77,8 +95,21 @@ def test_who_may_take_a_ride(driver, fpo, customer, lady, expected):
 @pytest.mark.parametrize("service, expected", [
     ("moto scooter", True), (" Moto Scooter ", True), ("tuk", False), ("bike", False), ("car", False), (None, False),
 ])
-def test_lady_drivers_ride_scooters(service, expected):
-    assert is_lady_driver_service(service) is expected
+def test_scooter_service_check(service, expected):
+    assert is_scooter_service(service) is expected
+
+
+def test_no_driver_payload_message_by_vehicle():
+    scooter_msg = no_driver_payload(SimpleNamespace(id=1, booking_ref="ZG1", lady_driver_requested=True, service_type="moto scooter"))
+    car_msg = no_driver_payload(SimpleNamespace(id=2, booking_ref="ZG2", lady_driver_requested=True, service_type="car"))
+    assert scooter_msg["message"] == NO_LADY_SCOOTER_MESSAGE
+    assert car_msg["message"] == NO_LADY_DRIVER_MESSAGE
+
+
+def test_female_passengers_only_any_vehicle():
+    assert female_passengers_only(SimpleNamespace(female_passengers_only=True, vehicle_type="tuk")) is True
+    assert female_passengers_only(SimpleNamespace(female_passengers_only=True, vehicle_type="car")) is True
+    assert female_passengers_only(SimpleNamespace(female_passengers_only=False, vehicle_type="moto scooter")) is False
 
 
 def _person(gender=None, source=None):
@@ -145,6 +176,11 @@ def test_admin_corrections():
 
 async def _clean(db):
     ids = select(User.id).where(User.phone_number.in_(PHONES))
+    cust_ids = select(Customer.id).where(Customer.user_id.in_(ids))
+    b_ids = select(Booking.id).where(Booking.customer_id.in_(cust_ids))
+    await db.execute(delete(BookingDispatchLog).where(BookingDispatchLog.booking_id.in_(b_ids)))
+    await db.execute(delete(Notification).where(Notification.user_id.in_(ids)))
+    await db.execute(delete(Booking).where(Booking.customer_id.in_(cust_ids)))
     await db.execute(delete(Driver).where(Driver.user_id.in_(ids)))
     await db.execute(delete(Customer).where(Customer.user_id.in_(ids)))
     await db.execute(delete(User).where(User.phone_number.in_(PHONES)))
@@ -228,17 +264,14 @@ async def test_profiles_backfill_and_switch():
                 assert res.female_passengers_only is False, "anyone can switch it off"
 
                 tuk_lady = await db.get(User, people[PHONES[5]])
-                with pytest.raises(HTTPException) as e:
-                    await set_female_passengers_only(FemalePassengersOnlyRequest(enabled=True), db, tuk_lady)
-                assert e.value.status_code == 400 and "Scooter" in e.value.detail, "a lady on a tuk can't"
-                await db.rollback()
+                res = await set_female_passengers_only(FemalePassengersOnlyRequest(enabled=True), db, tuk_lady)
+                assert res.female_passengers_only is True, "a female driver on a tuk can choose female passengers only"
 
                 lady_d, man_d, ladmin_d, tuk_lady_d = [
                     (await db.execute(select(Driver).where(Driver.user_id == people[p]))).scalars().one()
                     for p in (PHONES[0], PHONES[1], PHONES[2], PHONES[5])
                 ]
                 lady_d.female_passengers_only = True
-                tuk_lady_d.female_passengers_only = True  # chosen on a scooter, then moved to a tuk
                 await db.commit()
                 pool = [lady_d, man_d, ladmin_d]  # ladmin: female NIC, but an admin made him male
 
@@ -251,12 +284,135 @@ async def test_profiles_backfill_and_switch():
                 assert await offered(None, False) == [man_d.id, ladmin_d.id], "and a customer with no gender"
                 assert await offered("male", False, passenger=False) == [d.id for d in pool], "parcels unchanged"
                 assert await drivers_for_customer(db, [], "female", True, True) == []
-                tuk_pool = await drivers_for_customer(db, [tuk_lady_d], "male", False, True)
-                assert tuk_pool == [tuk_lady_d], "female passengers only counts on a Scooter only"
+                assert await drivers_for_customer(db, [tuk_lady_d], "female", True, True) == [tuk_lady_d]
+                assert await drivers_for_customer(db, [tuk_lady_d], "male", False, True) == [], \
+                    "female passengers only applies to non-scooter vehicles too"
 
                 tuk_lady = await db.get(User, people[PHONES[5]])
                 res = await set_female_passengers_only(FemalePassengersOnlyRequest(enabled=False), db, tuk_lady)
                 assert res.female_passengers_only is False
+            finally:
+                await db.rollback()
+                await _clean(db)
+    finally:
+        await engine.dispose()
+
+
+async def test_lady_driver_estimates_and_bookings_for_any_vehicle():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    pickup = (6.9147, 79.8778)
+    drop = (6.8649, 79.8997)
+    try:
+        async with AsyncSessionLocal() as db:
+            await _clean(db)
+            try:
+                if (await db.execute(select(SystemSettings).where(SystemSettings.id == 1))).scalars().first() is None:
+                    db.add(SystemSettings(id=1))
+                for st in ("moto scooter", "tuk", "car", "truck"):
+                    if (await db.execute(select(FareSetting).where(FareSetting.service_type == st))).scalars().first() is None:
+                        db.add(FareSetting(service_type=st, display_name=st.title(), base_fare=100, per_km_rate=50, min_fare=100, is_active=True))
+
+                cust_u = User(phone_number=PHONES[0], role=UserRole.CUSTOMER, full_name="Lady Rider", gender="female", gender_source="self")
+                db.add(cust_u)
+                await db.flush()
+                db.add(Customer(user_id=cust_u.id))
+
+                # Female driver on tuk (registered as female with unreadable NIC -> gender_source="self")
+                tuk_lady_u = User(phone_number=PHONES[1], role=UserRole.DRIVER, full_name="Tuk Lady", notification_token="tok-tuk-lady")
+                apply_driver_gender(tuk_lady_u, "2000245065403", "female")
+                db.add(tuk_lady_u)
+                await db.flush()
+                tuk_lady_d = Driver(
+                    user_id=tuk_lady_u.id, vehicle_type="tuk", driver_type="ride",
+                    status=DriverStatus.APPROVED, is_approved=True, is_online=True,
+                    current_lat=pickup[0], current_lng=pickup[1],
+                )
+                db.add(tuk_lady_d)
+
+                # Male driver on tuk
+                tuk_man_u = User(phone_number=PHONES[2], role=UserRole.DRIVER, full_name="Tuk Man", gender="male", gender_source="nic", notification_token="tok-tuk-man")
+                db.add(tuk_man_u)
+                await db.flush()
+                tuk_man_d = Driver(
+                    user_id=tuk_man_u.id, vehicle_type="tuk", driver_type="ride",
+                    status=DriverStatus.APPROVED, is_approved=True, is_online=True,
+                    current_lat=pickup[0], current_lng=pickup[1],
+                )
+                db.add(tuk_man_d)
+
+                # Female driver on car
+                car_lady_u = User(phone_number=PHONES[3], role=UserRole.DRIVER, full_name="Car Lady", gender="female", gender_source="nic")
+                db.add(car_lady_u)
+                await db.flush()
+                db.add(Driver(
+                    user_id=car_lady_u.id, vehicle_type="car", driver_type="ride",
+                    status=DriverStatus.APPROVED, is_approved=True, is_online=True,
+                    current_lat=pickup[0], current_lng=pickup[1],
+                ))
+                await db.commit()
+
+                est = await estimate_fare(
+                    FareEstimateRequest(
+                        service_type="tuk", pickup_lat=pickup[0], pickup_lng=pickup[1],
+                        drop_lat=drop[0], drop_lng=drop[1], lady_driver=True,
+                    ),
+                    db, cust_u,
+                )
+                assert est.lady_drivers_nearby == 1
+
+                bulk = await estimate_fare_bulk(
+                    BulkFareEstimateRequest(
+                        service_types=["moto scooter", "tuk", "car"],
+                        pickup_lat=pickup[0], pickup_lng=pickup[1],
+                        drop_lat=drop[0], drop_lng=drop[1], lady_driver=True,
+                    ),
+                    db, cust_u,
+                )
+                assert bulk["moto scooter"]["lady_drivers_nearby"] == 0
+                assert bulk["tuk"]["lady_drivers_nearby"] == 1
+                assert bulk["car"]["lady_drivers_nearby"] == 1
+
+                booked_tuk = await create_booking(
+                    BookingCreate(
+                        service_type="tuk",
+                        pickup_lat=pickup[0], pickup_lng=pickup[1], pickup_address="A",
+                        drop_lat=drop[0], drop_lng=drop[1], drop_address="B",
+                        lady_driver=True,
+                    ),
+                    db, cust_u,
+                )
+                assert booked_tuk.lady_driver_requested is True
+                assert booked_tuk.include_bikes is False
+
+                offered_users = (await db.execute(
+                    select(Notification.user_id).where(
+                        Notification.user_id.in_([tuk_lady_u.id, tuk_man_u.id]),
+                        Notification.type == "ride_request",
+                    )
+                )).scalars().all()
+                assert offered_users == [tuk_lady_u.id], "tuk lady ride offered only to the female tuk driver"
+
+                switched_tuk = await switch_to_any_driver(booked_tuk.id, db, cust_u)
+                assert switched_tuk.lady_driver_requested is False
+                assert switched_tuk.include_bikes is False, "non-scooter fallback does not include bikes"
+
+                b_row = await db.get(Booking, booked_tuk.id)
+                b_row.status = BookingStatus.CANCELLED
+                await db.commit()
+
+                booked_scooter = await create_booking(
+                    BookingCreate(
+                        service_type="moto scooter",
+                        pickup_lat=pickup[0], pickup_lng=pickup[1], pickup_address="A",
+                        drop_lat=drop[0], drop_lng=drop[1], drop_address="B",
+                        lady_driver=True,
+                    ),
+                    db, cust_u,
+                )
+                switched_scooter = await switch_to_any_driver(booked_scooter.id, db, cust_u)
+                assert switched_scooter.lady_driver_requested is False
+                assert switched_scooter.include_bikes is True, "scooter fallback still includes bikes"
             finally:
                 await db.rollback()
                 await _clean(db)

@@ -90,20 +90,21 @@ def gender_label(user) -> str:
 
 
 # ── Who may be offered a trip (stage B) ──────────────────────────────────────
-# Both rules apply to Scooter rides only (incl. rentals and return trips): lady
-# drivers ride scooters. Other vehicles, parcels and couriers are dispatched as before.
+# Both rules apply to rides for any vehicle type (incl. rentals and return trips);
+# parcels and couriers carry no passenger and are dispatched as before.
 
-LADY_DRIVER_SERVICE = "moto scooter"
+SCOOTER_SERVICE = "moto scooter"
 # When no lady driver takes a Scooter ride and the customer chooses any driver,
 # Bike drivers are offered it too (Booking.include_bikes).
 FALLBACK_BIKE = "bike"
 
 LADY_DRIVER_RIDES_ONLY = "A lady driver can only be requested for rides."
-LADY_DRIVER_SCOOTER_ONLY = "A lady driver can only be requested for Scooter rides."
-FEMALE_PASSENGERS_SCOOTER_ONLY = "Only lady Scooter drivers can choose female passengers only."
+FEMALE_PASSENGERS_LADY_ONLY = "Only lady drivers can choose female passengers only."
 LADY_DRIVER_FEMALE_ONLY = "Only customers whose profile says female can ask for a lady driver."
 NO_LADY_DRIVER_MESSAGE = ("No lady driver is available nearby right now. "
-                          "You can book with any Scooter or Bike driver instead.")
+                          "You can book with any driver instead.")
+NO_LADY_SCOOTER_MESSAGE = ("No lady driver is available nearby right now. "
+                           "You can book with any Scooter or Bike driver instead.")
 LADY_DRIVER_REQUESTED = "This customer asked for a lady driver."
 FEMALE_PASSENGERS_ONLY = "You chose female passengers only."
 
@@ -112,14 +113,13 @@ def is_passenger_trip(is_flash, is_courier) -> bool:
     return not (is_flash or is_courier)
 
 
-def is_lady_driver_service(service_type) -> bool:
-    return (service_type or "").strip().lower() == LADY_DRIVER_SERVICE
+def is_scooter_service(service_type) -> bool:
+    return (service_type or "").strip().lower() == SCOOTER_SERVICE
 
 
 def female_passengers_only(driver) -> bool:
-    """The driver's "female passengers only" choice, which counts only while she rides a
-    Scooter; a driver moved to another vehicle keeps the stored choice for if she comes back."""
-    return bool(driver.female_passengers_only) and is_lady_driver_service(driver.vehicle_type)
+    """The driver's "female passengers only" choice."""
+    return bool(driver.female_passengers_only)
 
 
 def refusal_for_driver(driver_gender, female_passengers_only, customer_gender, lady_driver_requested) -> str | None:
@@ -135,7 +135,8 @@ def no_driver_payload(booking) -> dict:
     """The `no_drivers_available` event; a lady-driver ride says why and that any driver is an option."""
     payload = {"booking_id": booking.id, "booking_ref": booking.booking_ref}
     if booking.lady_driver_requested:
-        payload.update(lady_driver=True, message=NO_LADY_DRIVER_MESSAGE)
+        msg = NO_LADY_SCOOTER_MESSAGE if is_scooter_service(booking.service_type) else NO_LADY_DRIVER_MESSAGE
+        payload.update(lady_driver=True, message=msg)
     return payload
 
 

@@ -260,7 +260,7 @@ class DriverProfileScreen extends StatelessWidget {
                       title: 'Show Scan & Go QR',
                       onTap: () => _showQrSheet(context, driverId, name, vehicleNumber, vehicleType),
                     ),
-                    if (profile['gender'] == 'female' && vehicleType.trim().toLowerCase() == 'moto scooter') ...[
+                    if (profile['gender'] == 'female') ...[
                       _divider(),
                       const _FemalePassengersOnlyTile(),
                     ],

@@ -24,10 +24,9 @@ from ...services.auth_service import get_current_user, require_role
 from ...services.fare_service import haversine_km
 from ...services.gender_service import (
     FEMALE,
-    FEMALE_PASSENGERS_SCOOTER_ONLY,
+    FEMALE_PASSENGERS_LADY_ONLY,
     apply_driver_gender,
     female_passengers_only,
-    is_lady_driver_service,
 )
 from ...services.ws_manager import manager
 
@@ -945,8 +944,8 @@ async def set_female_passengers_only(
     user: User = Depends(require_role("driver")),
 ):
     d = await _get_driver(db, user)
-    if body.enabled and (user.gender != FEMALE or not is_lady_driver_service(d.vehicle_type)):
-        raise HTTPException(status_code=400, detail=FEMALE_PASSENGERS_SCOOTER_ONLY)
+    if body.enabled and user.gender != FEMALE:
+        raise HTTPException(status_code=400, detail=FEMALE_PASSENGERS_LADY_ONLY)
     d.female_passengers_only = body.enabled
     await db.commit()
     await db.refresh(d)

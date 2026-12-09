@@ -486,23 +486,24 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
 
   int? get _ladyDriversNearby => (_estimates[_serviceType]?['lady_drivers_nearby'] as num?)?.toInt();
 
-  // Lady drivers ride scooters only; the switch keeps its state if the customer
-  // looks at another vehicle and comes back.
-  bool get _ladyDriverOffered => _serviceType?.trim().toLowerCase() == 'moto scooter';
+  bool get _isScooter => _serviceType?.trim().toLowerCase() == 'moto scooter';
 
-  bool get _wantsLadyDriver => _ladyDriver && _ladyDriverOffered;
+  bool get _wantsLadyDriver => _ladyDriver && !widget.isTruckMode;
 
   Future<void> _confirmBooking() async {
     if (_serviceType == null) return;
     if (_wantsLadyDriver && _ladyDriversNearby == 0) {
+      final isScooter = _isScooter;
       final anyDriver = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           icon: const Icon(Icons.woman_rounded, color: AppColors.ladies, size: 36),
           title: const Text('No lady drivers nearby', textAlign: TextAlign.center),
-          content: const Text(
-            'No lady driver is available nearby right now. Would you like to book with any Scooter or Bike driver instead?',
+          content: Text(
+            isScooter
+                ? 'No lady driver is available nearby right now. Would you like to book with any Scooter or Bike driver instead?'
+                : 'No lady driver is available nearby right now. Would you like to book with any driver instead?',
             textAlign: TextAlign.center,
           ),
           actions: [
@@ -517,7 +518,7 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
       if (anyDriver != true || !mounted) return;
       setState(() {
         _ladyDriver = false;
-        _includeBikes = true;
+        _includeBikes = isScooter;
       });
     }
     
@@ -559,7 +560,7 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
         parcelInstructions: _driverNote.isNotEmpty ? _driverNote : null,
         scheduledTime: _scheduledTime,
         ladyDriver: _wantsLadyDriver,
-        includeBikes: _includeBikes && _ladyDriverOffered && !_wantsLadyDriver,
+        includeBikes: _includeBikes && _isScooter && !_wantsLadyDriver,
       );
     } catch (e) {
       caughtError = e.toString();
@@ -1171,7 +1172,7 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
                       ),
                     ),
 
-                  if (!widget.isTruckMode && _ladyDriverOffered) _ladyDriverRow(),
+                  if (!widget.isTruckMode) _ladyDriverRow(),
 
                   if (widget.isTruckMode)
                     Padding(

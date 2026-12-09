@@ -2,7 +2,7 @@
 
     python3 deploy/staging/lady_driver_checks.py
 
-Lady drivers ride scooters, so two Scooter drivers go online next to a Colombo pickup:
+Two Scooter drivers go online next to a Colombo pickup:
 Test Driver 6 (0771000006, a woman by her NIC) and a generated male Scooter driver. The
 test customer (0771234567) books through the app's API. Who was offered a ride is read from the per-driver request notifications,
 and the live messages are read with a WebSocket listener inside the staging backend.
@@ -188,8 +188,12 @@ try:
         "parcel_weight_kg": 1, "receiver_phone": "0000000001", "lady_driver": True})
     check("not for parcels", s == 400 and "rides" in str(r), f"{s} {r}")
     for vehicle in ("tuk", "bike", "car"):
-        s, r = ride(customer, lady_driver=True, service_type=vehicle)
-        check(f"not for a {vehicle}: lady drivers ride scooters", s == 400 and "Scooter" in str(r), f"{s} {r}")
+        s, b_other = ride(customer, lady_driver=True, service_type=vehicle)
+        if s == 201 and b_other.get("id"):
+            created.append(b_other["id"])
+            cancel(customer, b_other["id"])
+        check(f"{vehicle} can also request a lady driver", s == 201 and b_other.get("lady_driver_requested") is True,
+              f"{s} {str(b_other)[:120]}")
 
     print("Estimate")
     coords = {"pickup_lat": BORELLA[0], "pickup_lng": BORELLA[1], "drop_lat": NUGEGODA[0], "drop_lng": NUGEGODA[1]}
@@ -199,10 +203,10 @@ try:
     _, cards = call("POST", "/bookings/estimate/bulk", customer,
                     {"service_types": [SCOOTER, "tuk", "car"], "lady_driver": True, **coords})
     check("estimate counts 1 lady Scooter driver nearby", est.get("lady_drivers_nearby") == 1, str(est.get("lady_drivers_nearby")))
-    check("a tuk estimate doesn't count lady drivers", tuk_est.get("lady_drivers_nearby") is None,
+    check("a tuk estimate also counts lady drivers", tuk_est.get("lady_drivers_nearby") == 0,
           str(tuk_est.get("lady_drivers_nearby")))
-    check("vehicle cards count on the Scooter card only", cards[SCOOTER].get("lady_drivers_nearby") == 1
-          and cards["tuk"].get("lady_drivers_nearby") is None and cards["car"].get("lady_drivers_nearby") is None,
+    check("vehicle cards count per vehicle type", cards[SCOOTER].get("lady_drivers_nearby") == 1
+          and cards["tuk"].get("lady_drivers_nearby") == 0 and cards["car"].get("lady_drivers_nearby") == 0,
           " / ".join(str(cards[v].get("lady_drivers_nearby")) for v in (SCOOTER, "tuk", "car")))
     check("no extra charge: same price as a normal estimate", est["final_amount"] == plain["final_amount"],
           f"Rs.{plain['final_amount']} / Rs.{est['final_amount']}")
