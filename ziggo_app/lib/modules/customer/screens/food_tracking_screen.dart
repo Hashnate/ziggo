@@ -5,12 +5,14 @@ import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
+import '../../../core/notifications/fcm_service.dart';
 import '../../../core/widgets/motion.dart';
+import '../booking_provider.dart';
 import '../food_provider.dart';
 import '../food_ui.dart';
+import '../widgets/order_rejected_dialog.dart';
 import 'food_home_screen.dart';
 import 'food_rating_screen.dart';
-import '../../../core/network/ws_client.dart';
 
 // ─────────────────────────────────────────────
 //  Food-order colour tokens
@@ -34,23 +36,50 @@ class _FoodTrackingScreenState extends State<FoodTrackingScreen> {
   bool _busy = false;
 
   StreamSubscription? _wsSub;
+  StreamSubscription? _fcmSub;
+  String? _wsRejectReason;
 
   @override
   void initState() {
     super.initState();
     _refresh();
     _poll = Timer.periodic(const Duration(seconds: 5), (_) => _refresh());
-    _wsSub = WsClient.instance.events.listen((msg) {
-      if (msg['event'] == 'order_update') {
+    _wsSub = context.read<BookingProvider>().ws.events.listen((msg) {
+      final event = msg['event'];
+      if (event == 'order_update' || event == 'food_order_update') {
+        final data = msg['data'];
+        if (data is Map) {
+          _captureEventReason(data);
+        }
         _refresh();
       }
     });
+    _fcmSub = FcmService.instance.onForegroundEvent.listen((data) {
+      final event = data['event'];
+      if (event == 'order_update' || event == 'food_order_update') {
+        _captureEventReason(data);
+        _refresh();
+      }
+    });
+  }
+
+  void _captureEventReason(Map data) {
+    final eventRef = data['order_ref']?.toString();
+    final eventId = data['food_order_id']?.toString();
+    final currentId = _order?['id']?.toString();
+    if (eventRef != null && eventRef != widget.orderRef) return;
+    if (eventRef == null && eventId != null && currentId != null && eventId != currentId) return;
+    final r = data['reason']?.toString().trim();
+    if (r != null && r.isNotEmpty && r != 'auto_cancel') {
+      _wsRejectReason = r;
+    }
   }
 
   @override
   void dispose() {
     _poll?.cancel();
     _wsSub?.cancel();
+    _fcmSub?.cancel();
     super.dispose();
   }
 
@@ -62,7 +91,8 @@ class _FoodTrackingScreenState extends State<FoodTrackingScreen> {
     );
     if (mounted) {
       setState(() => _order = match.isEmpty ? null : match);
-      if (_order != null && _order!['status'] == 'rejected') {
+      final status = _order?['status']?.toString();
+      if (_order != null && (status == 'cancelled' || status == 'rejected')) {
         _showRejectedDialog();
       }
     }
@@ -70,74 +100,36 @@ class _FoodTrackingScreenState extends State<FoodTrackingScreen> {
 
   bool _isShowingRejectedDialog = false;
 
+  void _goBackToRestaurant() {
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const FoodHomeScreen()),
+      (route) => route.isFirst,
+    );
+  }
+
+  String? _rejectionReason() {
+    final apiReason = _order?['cancellation_reason']?.toString().trim();
+    if (apiReason != null && apiReason.isNotEmpty) return apiReason;
+    return _wsRejectReason;
+  }
+
   void _showRejectedDialog() {
     if (_isShowingRejectedDialog) return;
     _isShowingRejectedDialog = true;
     _poll?.cancel();
-    
-    showDialog(
+
+    showOrderRejectedDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppStyles.radiusMd)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.error.withOpacity(0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.error_outline_rounded,
-                    color: AppColors.error, size: 40),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Order Rejected',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 20,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Your order was rejected by the restaurant. If you paid via wallet, your amount has been refunded.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textSecondary, height: 1.5),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      MaterialPageRoute(builder: (_) => const FoodHomeScreen()),
-                      (route) => route.isFirst,
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.error,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppStyles.radiusSm)),
-                    elevation: 0,
-                  ),
-                  child: const Text('BACK TO HOME',
-                      style: TextStyle(
-                          fontWeight: FontWeight.w900, color: Colors.white)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      title: 'Restaurant rejected your order',
+      orderRef: _order?['order_ref']?.toString() ?? widget.orderRef,
+      placeName: _order?['restaurant_name']?.toString(),
+      reason: _rejectionReason(),
+      amount: _order?['final_amount'] as num?,
+      paymentMethod: _order?['payment_method']?.toString(),
+      paymentStatus: _order?['payment_status']?.toString(),
+      backLabel: 'Back to restaurant',
+      onBack: _goBackToRestaurant,
     );
   }
 
@@ -159,13 +151,50 @@ class _FoodTrackingScreenState extends State<FoodTrackingScreen> {
   Widget build(BuildContext context) {
     final status = _order?['status']?.toString() ?? 'pending';
     final current = _currentIndex(status);
+    final isCancelled = status == 'cancelled' || status == 'rejected';
     final isDelivered = status == 'delivered';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F4F2),
       body: _order == null
           ? const Center(child: CircularProgressIndicator(color: _kOrange))
-          : CustomScrollView(
+          : isCancelled
+              ? Scaffold(
+                  backgroundColor: AppColors.background,
+                  appBar: AppBar(
+                    backgroundColor: AppColors.background,
+                    elevation: 0,
+                    title: Text(
+                      widget.orderRef,
+                      style: const TextStyle(
+                        letterSpacing: 0.4,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  body: SafeArea(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(20),
+                        child: SoftCard(
+                          padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+                          child: OrderRejectedContent(
+                            title: 'Restaurant rejected your order',
+                            orderRef: _order?['order_ref']?.toString() ?? widget.orderRef,
+                            placeName: _order?['restaurant_name']?.toString(),
+                            reason: _rejectionReason(),
+                            amount: _order?['final_amount'] as num?,
+                            paymentMethod: _order?['payment_method']?.toString(),
+                            paymentStatus: _order?['payment_status']?.toString(),
+                            backLabel: 'Back to restaurant',
+                            onBack: _goBackToRestaurant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              : CustomScrollView(
               slivers: [
                 _HeroHeader(
                   orderRef: widget.orderRef,

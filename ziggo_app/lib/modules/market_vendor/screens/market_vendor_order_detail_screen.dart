@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
 import '../../../core/widgets/motion.dart';
+import '../../common/widgets/incoming_order_sheet.dart';
 import '../market_vendor_provider.dart';
 import '../../../core/utils/amount_format.dart';
 
@@ -248,7 +249,7 @@ class _MarketVendorOrderDetailScreenState
   Future<void> _reject() async {
     final id = _order['id'] as int?;
     if (id == null) return;
-    final reason = await _askReason();
+    final reason = await askRejectReason(context, _kReasonTemplates);
     if (reason == null || !mounted) return;
     setState(() => _busy = true);
     final err = await context
@@ -262,101 +263,6 @@ class _MarketVendorOrderDetailScreenState
     }
     _toast('Order rejected. Customer refunded if wallet-paid.');
     Navigator.pop(context);
-  }
-
-  Future<String?> _askReason() async {
-    final ctrl = TextEditingController();
-    String selected = '';
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Reject order'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Pick a reason — customer is refunded automatically if they paid by wallet.',
-                  style:
-                      TextStyle(fontSize: 13, color: AppColors.textSecondary),
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final r in _kReasonTemplates)
-                      GestureDetector(
-                        onTap: () => setLocal(() {
-                          selected = r;
-                          if (r != 'Other') ctrl.text = r;
-                        }),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: selected == r
-                                ? AppColors.error.withOpacity(0.12)
-                                : AppColors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(100),
-                            border: Border.all(
-                              color: selected == r
-                                  ? AppColors.error
-                                  : AppColors.cardBorder,
-                              width: selected == r ? 1.4 : 1,
-                            ),
-                          ),
-                          child: Text(
-                            r,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
-                              color: selected == r
-                                  ? AppColors.error
-                                  : AppColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: ctrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Custom note (optional)',
-                    hintText: 'Add a short message for the customer',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.error,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                final txt = ctrl.text.trim();
-                if (txt.isEmpty) return;
-                Navigator.pop(ctx, txt);
-              },
-              child: const Text('Reject'),
-            ),
-          ],
-        );
-      }),
-    );
   }
 
   void _toast(String msg, {bool error = false}) {

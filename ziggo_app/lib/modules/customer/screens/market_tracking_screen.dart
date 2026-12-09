@@ -5,11 +5,13 @@ import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
+import '../../../core/notifications/fcm_service.dart';
 import '../../../core/widgets/motion.dart';
+import '../booking_provider.dart';
 import '../market_provider.dart';
+import '../widgets/order_rejected_dialog.dart';
 import 'market_home_screen.dart';
 import 'market_rating_screen.dart';
-import '../../../core/network/ws_client.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/utils/amount_format.dart';
 
@@ -34,6 +36,9 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
   Timer? _poll;
   String? _lastSeenStatus;
   StreamSubscription? _wsSub;
+  StreamSubscription? _fcmSub;
+  String? _wsRejectReason;
+  bool _userCancelled = false;
   bool _busy = false;
 
   String? _storeName;
@@ -44,17 +49,40 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
     super.initState();
     _refresh();
     _poll = Timer.periodic(const Duration(seconds: 5), (_) => _refresh());
-    _wsSub = WsClient.instance.events.listen((msg) {
+    _wsSub = context.read<BookingProvider>().ws.events.listen((msg) {
       if (msg['event'] == 'market_order_update') {
+        final data = msg['data'];
+        if (data is Map) {
+          _captureEventReason(data);
+        }
         _refresh();
       }
     });
+    _fcmSub = FcmService.instance.onForegroundEvent.listen((data) {
+      if (data['event'] == 'market_order_update') {
+        _captureEventReason(data);
+        _refresh();
+      }
+    });
+  }
+
+  void _captureEventReason(Map data) {
+    final eventRef = data['order_ref']?.toString();
+    final eventId = data['market_order_id']?.toString();
+    final currentId = _order?['id']?.toString();
+    if (eventRef != null && eventRef != widget.orderRef) return;
+    if (eventRef == null && eventId != null && currentId != null && eventId != currentId) return;
+    final r = data['reason']?.toString().trim();
+    if (r != null && r.isNotEmpty) {
+      _wsRejectReason = r;
+    }
   }
 
   @override
   void dispose() {
     _poll?.cancel();
     _wsSub?.cancel();
+    _fcmSub?.cancel();
     super.dispose();
   }
 
@@ -67,13 +95,16 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
     if (!mounted) return;
     final newStatus = match.isEmpty ? null : match['status']?.toString();
     if (_lastSeenStatus != null && newStatus != null && newStatus != _lastSeenStatus) {
-      _showStatusToast(newStatus, match['cancellation_reason']?.toString());
+      if (newStatus != 'cancelled' && newStatus != 'rejected') {
+        _showStatusToast(newStatus, match['cancellation_reason']?.toString());
+      }
     }
     _lastSeenStatus = newStatus;
     setState(() => _order = match.isEmpty ? null : match);
-    
+
     if (_order != null) {
-      if (_order!['status'] == 'rejected') {
+      final status = _order!['status']?.toString();
+      if ((status == 'cancelled' || status == 'rejected') && !_userCancelled) {
         _showRejectedDialog();
       }
       if (_storeName == null) {
@@ -97,74 +128,36 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
 
   bool _isShowingRejectedDialog = false;
 
+  void _goBackToMarket() {
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const MarketHomeScreen()),
+      (route) => route.isFirst,
+    );
+  }
+
+  String? _rejectionReason() {
+    final apiReason = _order?['cancellation_reason']?.toString().trim();
+    if (apiReason != null && apiReason.isNotEmpty) return apiReason;
+    return _wsRejectReason;
+  }
+
   void _showRejectedDialog() {
     if (_isShowingRejectedDialog) return;
     _isShowingRejectedDialog = true;
     _poll?.cancel();
-    
-    showDialog(
+
+    showOrderRejectedDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppStyles.radiusMd)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.error.withOpacity(0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.error_outline_rounded,
-                    color: AppColors.error, size: 40),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Order Rejected',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 20,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Your order was rejected by the store. If you paid via wallet, your amount has been refunded.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textSecondary, height: 1.5),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      MaterialPageRoute(builder: (_) => const MarketHomeScreen()),
-                      (route) => route.isFirst,
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.error,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppStyles.radiusSm)),
-                    elevation: 0,
-                  ),
-                  child: const Text('BACK TO HOME',
-                      style: TextStyle(
-                          fontWeight: FontWeight.w900, color: Colors.white)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      title: 'Store rejected your order',
+      orderRef: _order?['order_ref']?.toString() ?? widget.orderRef,
+      placeName: _storeName,
+      reason: _rejectionReason(),
+      amount: _order?['final_amount'] as num?,
+      paymentMethod: _order?['payment_method']?.toString(),
+      paymentStatus: _order?['payment_status']?.toString(),
+      backLabel: 'Back to market',
+      onBack: _goBackToMarket,
     );
   }
 
@@ -273,14 +266,12 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
           );
       if (mounted) {
         if (ok) {
+          _userCancelled = true;
+          _poll?.cancel();
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Order cancelled successfully.')),
           );
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(builder: (_) => const MarketHomeScreen()),
-            (route) => route.isFirst,
-          );
+          _goBackToMarket();
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -571,6 +562,12 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 20),
+        PrimaryButton(
+          label: 'Back to market',
+          gold: true,
+          onPressed: _goBackToMarket,
+        ),
       ]),
     );
   }
@@ -579,7 +576,7 @@ class _MarketTrackingScreenState extends State<MarketTrackingScreen> {
   Widget build(BuildContext context) {
     final status = _order?['status']?.toString() ?? 'pending';
     final current = _currentIndex(status);
-    final isCancelled = status == 'cancelled';
+    final isCancelled = status == 'cancelled' || status == 'rejected';
     final isDelivered = status == 'delivered';
 
     return Scaffold(

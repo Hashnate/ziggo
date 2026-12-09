@@ -208,6 +208,7 @@ async def _run_once() -> None:
                         "order_update",
                         {
                             "food_order_id": order.id,
+                            "order_ref": order.order_ref,
                             "status": order.status.value,
                             "reason": "auto_cancel",
                         },

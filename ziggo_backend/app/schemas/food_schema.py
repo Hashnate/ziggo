@@ -94,6 +94,7 @@ class FoodOrderResponse(BaseModel):
     payment_method: str
     payment_status: str
     created_at: datetime
+    cancellation_reason: Optional[str] = None
     is_self_pickup: bool = False
     restaurant_name: Optional[str] = None
     restaurant_address: Optional[str] = None

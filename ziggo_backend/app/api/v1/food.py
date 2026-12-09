@@ -967,6 +967,7 @@ async def list_my_food_orders(
             payment_method=o.payment_method or "",
             payment_status=o.payment_status or "",
             created_at=o.created_at,
+            cancellation_reason=o.cancellation_reason,
             is_self_pickup=o.is_self_pickup,
             restaurant_name=o.restaurant.name if o.restaurant else None,
             restaurant_address=o.restaurant.address if o.restaurant else None,
@@ -1066,6 +1067,7 @@ async def get_my_food_order_details(
         "distance_km": round(dist_km, 2),
         "duration_min": duration_min,
         "driver": driver_details,
+        "cancellation_reason": order.cancellation_reason,
     }
 
 

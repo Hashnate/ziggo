@@ -803,6 +803,7 @@ async def reject_order(
             "market_order_update",
             {
                 "market_order_id": o.id,
+                "order_ref": o.order_ref,
                 "status": o.status.value,
                 "reason": reason,
             },
