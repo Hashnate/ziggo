@@ -993,7 +993,7 @@ async def accept_market_order(
         await manager.send(
             c.user_id,
             "market_order_update",
-            {"market_order_id": order.id, "status": order.status.value},
+            {"market_order_id": order.id, "status": order.status.value, "rider_assigned": True},
         )
         db.add(
             Notification(
@@ -1191,6 +1191,7 @@ async def update_market_order_status(
                 drv.user_id,
                 "market_order_update",
                 {"market_order_id": order.id, "status": order.status.value},
+                fcm=False,
             )
 
     return {"ok": True, "status": order.status.value}

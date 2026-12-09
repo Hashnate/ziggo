@@ -238,6 +238,8 @@ Customer dispatch: when a booking is created, **every** available online, approv
 - Accept / Reject lock the order row (`with_for_update`), as does the auto-cancel sweep, so they can't both win. A second Accept, or a Reject of a cancelled order, is a no-op; Accept on a cancelled order is a 409 naming the reason. Reject refunds wallet and redeemed points.
 - Tests: `tests/test_merchant_order_alerts.py`.
 
+**The customer's side** (`fcm_service._customer_order_text`): each order step (accepted, preparing, ready / finding a rider, rider on the way, on the way, completed, cancelled) is one plain notification with the normal sound on `ziggo_general_alerts_v2`, worded for the customer, tagged `order_food_<id>` / `order_market_<id>` so the next step replaces it. Payload hints: `self_pickup` and `delivery_mode` on ready, `rider_assigned` when a rider accepts. "No riders found" for a food or Mart order is sent to the customer without a push (`fcm=False`; the restaurant or store finds a rider), and a rider's own status change is not pushed back to them. Tests: `tests/test_customer_order_notifications.py`.
+
 ### Database
 
 - Production and staging run **Postgres 16** in Docker; the containers get `DATABASE_URL` from docker-compose. SQLite (`sqlite+aiosqlite:///./ziggo.db`) is only the bare local-dev fallback.

@@ -1171,63 +1171,40 @@ class FcmService {
     // here too duplicates every notification in the foreground.
     if (Platform.isIOS && notif != null) return;
 
-    // Cancel alerts should play the standard single notification sound rather than
-    // repeating the 3-chime food alert.
-    // Order updates sent to a restaurant / store owner (audience=merchant) use
-    // the normal sound, as the server does for them in the background.
-    final isFoodOrMarket = (message.data['is_food'] == 'true' ||
-            message.data['is_market'] == 'true' ||
-            event == 'food_order_update' ||
-            event == 'order_update' ||
-            event == 'market_order_update') &&
-        !isCancelled &&
-        message.data['audience'] != 'merchant';
-
-    String channelId;
-    String channelName;
-    String channelDesc;
-    AndroidNotificationSound? androidSound;
-    Importance importance = Importance.defaultImportance;
-    Priority priority = Priority.defaultPriority;
-    String? iosSound;
-
-    if (isFoodOrMarket) {
-      channelId = _foodAlertChannelId;
-      channelName = _foodAlertChannelName;
-      channelDesc = _foodAlertChannelDesc;
-      androidSound = const RawResourceAndroidNotificationSound('food_alert');
-      importance = Importance.max;
-      priority = Priority.high;
-      iosSound = 'food_alert.caf';
-    } else {
-      channelId = _generalAlertChannelId;
-      channelName = _generalAlertChannelName;
-      channelDesc = _generalAlertChannelDesc;
-      androidSound = null;
+    // A food / Mart order step is one plain notification with the normal
+    // sound. Each order keeps a single tray entry, tagged like the server's
+    // push (order_food_7, merchant_market_9), which the next step replaces.
+    final orderId = message.data['food_order_id'] ?? message.data['market_order_id'];
+    final isOrderUpdate = event == 'food_order_update' ||
+        event == 'order_update' ||
+        event == 'market_order_update';
+    String? tag;
+    if (isOrderUpdate && orderId != null) {
+      final kind = message.data['food_order_id'] != null ? 'food' : 'market';
+      final who = message.data['audience'] == 'merchant' ? 'merchant' : 'order';
+      tag = '${who}_${kind}_$orderId';
     }
 
     try {
       await _local.show(
-        // FCM message hash as the id so these notifications dedupe / stack.
-        message.messageId.hashCode,
+        // Tagged order steps use id 0 like FCM's own tray entries, so they
+        // replace each other; anything else stacks by FCM message hash.
+        tag != null ? 0 : message.messageId.hashCode,
         title,
         body,
         NotificationDetails(
           android: AndroidNotificationDetails(
-            channelId,
-            channelName,
-            channelDescription: channelDesc,
-            importance: importance,
-            priority: priority,
+            _generalAlertChannelId,
+            _generalAlertChannelName,
+            channelDescription: _generalAlertChannelDesc,
             playSound: true,
-            sound: androidSound,
             enableVibration: true,
+            tag: tag,
           ),
-          iOS: DarwinNotificationDetails(
+          iOS: const DarwinNotificationDetails(
             presentAlert: true,
             presentBadge: true,
             presentSound: true,
-            sound: iosSound,
           ),
         ),
         payload: jsonEncode(message.data),

@@ -138,8 +138,6 @@ def test_reminder_and_merchant_update_text():
     assert fcm_service._format(
         "market_order_update", {"status": "cancelled", "audience": "merchant", "message": "The customer cancelled order MK1."},
     ) == ("Order cancelled", "The customer cancelled order MK1.")
-    assert fcm_service._format("order_update", {"status": "confirmed"}) == \
-        ("Order update", "Your food order is now confirmed."), "customers keep their wording"
 
 
 class _FakeMessaging:
@@ -187,14 +185,6 @@ async def test_owner_updates_are_quiet_and_replace_the_order_alert(fake_messagin
     )
     n = fake_messaging.sent[0].android.notification
     assert (n.channel_id, n.sound, n.tag) == ("ziggo_general_alerts_v2", "default", "merchant_market_9")
-
-
-async def test_customer_order_updates_unchanged(fake_messaging):
-    await fcm_service._send_to_token(
-        "tok", "Order update", "now confirmed", {"event": "order_update", "food_order_id": 7, "status": "confirmed"},
-    )
-    n = fake_messaging.sent[0].android.notification
-    assert (n.channel_id, n.sound, n.tag) == ("ziggo_food_alerts_v3", "food_alert", None)
 
 
 # ---- customers can't cancel food orders --------------------------------------

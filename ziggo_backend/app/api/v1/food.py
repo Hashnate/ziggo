@@ -68,6 +68,7 @@ async def _broadcast_to_riders(
             customer_user.id,
             "no_drivers_available",
             {"food_order_id": order.id, "order_ref": order.order_ref},
+            fcm=False,
         )
         return
 
@@ -133,6 +134,7 @@ async def _broadcast_to_riders(
             customer_user.id,
             "no_drivers_available",
             {"food_order_id": order.id, "order_ref": order.order_ref},
+            fcm=False,
         )
 
 
@@ -789,7 +791,7 @@ async def create_food_order(
             await manager.send(
                 user.id,
                 "order_update",
-                {"food_order_id": order.id, "status": order.status.value},
+                {"food_order_id": order.id, "status": order.status.value, "self_pickup": True},
             )
         await db.commit()
 
@@ -1218,7 +1220,7 @@ async def accept_food_order(
         await manager.send(
             c.user_id,
             "order_update",
-            {"food_order_id": order.id, "status": order.status.value},
+            {"food_order_id": order.id, "status": order.status.value, "rider_assigned": True},
         )
         db.add(
             Notification(
@@ -1408,6 +1410,7 @@ async def update_food_order_status(
                 drv.user_id,
                 "order_update",
                 {"food_order_id": order.id, "status": order.status.value},
+                fcm=False,
             )
 
     return {"ok": True, "status": order.status.value}

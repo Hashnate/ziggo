@@ -884,6 +884,7 @@ async def _broadcast_market_to_riders(
             customer_user.id,
             "no_drivers_available",
             {"market_order_id": order.id, "order_ref": order.order_ref},
+            fcm=False,
         )
         await _alert_vendor("Vendor location is missing — set lat/lng in profile.")
         return
@@ -948,6 +949,7 @@ async def _broadcast_market_to_riders(
             customer_user.id,
             "no_drivers_available",
             {"market_order_id": order.id, "order_ref": order.order_ref},
+            fcm=False,
         )
         await _alert_vendor(
             "No riders are online within 10km of your stall. Try again in a few minutes."
@@ -1066,7 +1068,12 @@ async def mark_ready(
         await manager.send(
             c.user_id,
             "market_order_update",
-            {"market_order_id": o.id, "status": o.status.value, "delivery_mode": mode},
+            {
+                "market_order_id": o.id,
+                "status": o.status.value,
+                "delivery_mode": mode,
+                "self_pickup": bool(o.is_self_pickup),
+            },
         )
 
     if o.is_self_pickup:

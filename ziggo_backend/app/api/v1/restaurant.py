@@ -470,7 +470,7 @@ async def mark_order_ready(
         await manager.send(
             c.user_id,
             "order_update",
-            {"food_order_id": o.id, "status": o.status.value},
+            {"food_order_id": o.id, "status": o.status.value, "self_pickup": bool(o.is_self_pickup)},
         )
 
     if o.is_self_pickup:

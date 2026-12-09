@@ -94,10 +94,12 @@ def is_enabled() -> bool:
 # doesn't wake the phone unnecessarily.
 _URGENT_EVENTS = {
     "new_ride_request",
-    "food_order_update",
-    "order_update",
-    "market_order_update",
 }
+
+# A customer's food / Mart order steps (accepted, preparing, ready, rider on
+# the way, ...) are plain notifications with the normal sound, one per step.
+# Each order keeps a single tray entry that the next step replaces.
+ORDER_UPDATE_EVENTS = {"food_order_update", "order_update", "market_order_update"}
 
 # Silent data-only control events sent via FCM to wake backgrounded/killed
 # devices (e.g. stopping a ringing ride alert) without showing any banner.
@@ -117,13 +119,22 @@ MERCHANT_ORDER_CHANNEL = "ziggo_merchant_orders_v1"
 MERCHANT_ORDER_SOUND = "order_alert"
 
 
+def _order_tag(prefix: str, payload: dict) -> Optional[str]:
+    if payload.get("food_order_id"):
+        return f"{prefix}_food_{payload['food_order_id']}"
+    if payload.get("market_order_id"):
+        return f"{prefix}_market_{payload['market_order_id']}"
+    return None
+
+
 def merchant_tag(payload: dict) -> Optional[str]:
     """One tray entry per order: a reminder or the cancel notice replaces it."""
-    if payload.get("food_order_id"):
-        return f"merchant_food_{payload['food_order_id']}"
-    if payload.get("market_order_id"):
-        return f"merchant_market_{payload['market_order_id']}"
-    return None
+    return _order_tag("merchant", payload)
+
+
+def customer_order_tag(payload: dict) -> Optional[str]:
+    """One tray entry per order on the customer's phone; each step replaces it."""
+    return _order_tag("order", payload)
 
 
 async def _send_to_token(
@@ -148,14 +159,9 @@ async def _send_to_token(
     merchant_alarm = event in MERCHANT_ORDER_EVENTS
     for_merchant = merchant_alarm or (data or {}).get("audience") == "merchant"
     urgent = (event in _URGENT_EVENTS) and not is_cancelled and not for_merchant
-    is_food = event in {
-        "food_order_update",
-        "order_update",
-        "market_order_update",
-    }
 
-    # iOS: the app installs ride_alert.caf / food_alert.caf / order_alert.caf
-    # into its Library/Sounds folder at launch (FcmService._installIosNotificationSounds),
+    # iOS: the app installs ride_alert.caf / order_alert.caf into its
+    # Library/Sounds folder at launch (FcmService._installIosNotificationSounds),
     # which is where APNs looks for custom sounds. Older builds without the
     # files just get the default tone — APNs falls back rather than failing.
     if merchant_alarm:
@@ -163,14 +169,9 @@ async def _send_to_token(
         android_channel = MERCHANT_ORDER_CHANNEL
         ios_sound = f"{MERCHANT_ORDER_SOUND}.caf"
     elif urgent:
-        if is_food:
-            android_sound = "food_alert"
-            android_channel = "ziggo_food_alerts_v3"
-            ios_sound = "food_alert.caf"
-        else:
-            android_sound = "ride_alert"
-            android_channel = "ziggo_ride_alarm_v16"
-            ios_sound = "ride_alert.caf"
+        android_sound = "ride_alert"
+        android_channel = "ziggo_ride_alarm_v16"
+        ios_sound = "ride_alert.caf"
     else:
         android_sound = "default"
         android_channel = "ziggo_general_alerts_v2"
@@ -232,7 +233,12 @@ async def _send_to_token(
         apns_headers = {"apns-priority": "10"}
         if offer_collapse_id:
             apns_headers["apns-collapse-id"] = offer_collapse_id
-        tag = merchant_tag(payload_data) if for_merchant else None
+        if for_merchant:
+            tag = merchant_tag(payload_data)
+        elif event in ORDER_UPDATE_EVENTS:
+            tag = customer_order_tag(payload_data)
+        else:
+            tag = None
         if tag:
             apns_headers["apns-collapse-id"] = tag
         msg = messaging.Message(
@@ -472,6 +478,49 @@ def _short_addr(value) -> str:
     return first[:28] + "…" if len(first) > 28 else first
 
 
+_ORDER_STEPS = {
+    "food": {
+        "confirmed": ("Order accepted", "The restaurant accepted your order and will start preparing it soon."),
+        "preparing": ("Your food is being prepared", "The restaurant has started cooking your order."),
+        "out_for_delivery": ("Order on the way", "Your rider has picked up your order and is on the way."),
+        "delivered": ("Order completed", "Enjoy your meal! Thanks for ordering with Ziggo."),
+    },
+    "market": {
+        "confirmed": ("Order accepted", "The store accepted your order and is packing it."),
+        "processing": ("Your order is being packed", "The store is getting your order ready."),
+        "out_for_delivery": ("Order on the way", "Your order is on the way to you."),
+        "shipped": ("Order on the way", "Your order is on the way to you."),
+        "delivered": ("Order completed", "Thanks for shopping with Ziggo."),
+    },
+}
+
+
+def _customer_order_text(kind: str, payload: dict) -> tuple[str, str]:
+    """One plain notification per order step, in words a customer understands."""
+    place = "restaurant" if kind == "food" else "store"
+    status = str(payload.get("status", "")).lower()
+    if status in ("cancelled", "canceled"):
+        reason = str(payload.get("reason") or "").strip()
+        if reason == "auto_cancel":
+            return ("Order cancelled", f"The {place} didn't accept your order in time, so it was cancelled.")
+        if reason:
+            return ("Order cancelled", f"The {place} couldn't take your order. Reason: {reason}")
+        return ("Order cancelled", f"Your {kind} order has been cancelled.")
+    if payload.get("rider_assigned"):
+        return ("Rider on the way", f"A rider accepted your order and is heading to the {place}.")
+    if status == "ready_for_pickup":
+        if payload.get("self_pickup"):
+            return ("Order ready for pickup", f"Your order is ready. You can collect it from the {place}.")
+        if payload.get("delivery_mode") == "self":
+            return ("Your order is ready", "The store will deliver it to you.")
+        title = "Your food is ready" if kind == "food" else "Your order is ready"
+        return (title, "We're finding a rider to deliver it to you.")
+    step = _ORDER_STEPS[kind].get(status)
+    if step:
+        return step
+    return ("Order update", f"Your {kind} order is now {status.replace('_', ' ')}.")
+
+
 def _format(event: str, payload: dict) -> tuple[str, str]:
     if event == "new_ride_request":
         # Short ride summary on the banner so the driver knows what they're
@@ -576,15 +625,9 @@ def _format(event: str, payload: dict) -> tuple[str, str]:
             return ("Order cancelled", payload.get("message") or f"{label} was cancelled.")
         return ("Order update", f"{label} is now {status.replace('_', ' ')}.")
     if event in ("food_order_update", "order_update"):
-        status = payload.get("status", "")
-        if str(status).lower() in ("cancelled", "canceled"):
-            return ("Order Cancelled", "Your food order has been cancelled.")
-        return ("Order update", f"Your food order is now {status}.")
+        return _customer_order_text("food", payload)
     if event == "market_order_update":
-        status = payload.get("status", "")
-        if str(status).lower() in ("cancelled", "canceled"):
-            return ("Order Cancelled", "Your market order has been cancelled.")
-        return ("Order update", f"Your market order is now {status}.")
+        return _customer_order_text("market", payload)
     if event in _SILENT_DATA_EVENTS:
         # Silent control events stop the other drivers' alarm in the background
         # isolate without triggering any foreground or tray notification.
