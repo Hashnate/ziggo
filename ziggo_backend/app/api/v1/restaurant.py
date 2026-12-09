@@ -6,6 +6,7 @@ restaurant_owner. The new Restaurant row is created with `is_active=False`
 admin flips `is_active=True` via `/admin/restaurants`, the restaurant becomes
 visible to customers and starts receiving orders.
 """
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import os
@@ -720,6 +721,7 @@ async def create_category(
     db.add(c)
     await db.commit()
     await db.refresh(c)
+    _notify_menu_changed(r.id)
     return _category_to_dict(c)
 
 
@@ -756,6 +758,7 @@ async def update_category(
         c.is_active = body.is_active
     await db.commit()
     await db.refresh(c)
+    _notify_menu_changed(c.restaurant_id)
     return _category_to_dict(c)
 
 
@@ -773,14 +776,26 @@ async def delete_category(
     )
     for it in upd.scalars().all():
         it.category_id = None
+    rid = c.restaurant_id
     await db.delete(c)
     await db.commit()
+    _notify_menu_changed(rid)
     return {"ok": True}
 
 
 # ---------------------------------------------------------------------------
 # Menu — items
 # ---------------------------------------------------------------------------
+
+
+def _notify_menu_changed(restaurant_id: int) -> None:
+    asyncio.create_task(
+        manager.broadcast_all(
+            "admin_config_update",
+            {"type": "menu", "restaurant_id": restaurant_id},
+            fcm=False,
+        )
+    )
 
 
 def _item_to_dict(it: MenuItem) -> dict:
@@ -851,6 +866,7 @@ async def create_item(
     db.add(it)
     await db.commit()
     await db.refresh(it)
+    _notify_menu_changed(r.id)
     return _item_to_dict(it)
 
 
@@ -914,6 +930,7 @@ async def update_item(
         it.packing_charge = Decimal(str(body.packing_charge))
     await db.commit()
     await db.refresh(it)
+    _notify_menu_changed(it.restaurant_id)
     return _item_to_dict(it)
 
 
@@ -924,8 +941,10 @@ async def delete_item(
     user: User = Depends(require_role("restaurant_owner")),
 ):
     it = await _load_owned_item(db, user, item_id)
+    rid = it.restaurant_id
     await db.delete(it)
     await db.commit()
+    _notify_menu_changed(rid)
     return {"ok": True}
 
 
@@ -1014,6 +1033,7 @@ async def upload_item_image(
     it.image_url = url
     await db.commit()
     await db.refresh(it)
+    _notify_menu_changed(it.restaurant_id)
     return _item_to_dict(it)
 
 

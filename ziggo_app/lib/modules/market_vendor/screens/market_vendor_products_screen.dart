@@ -19,13 +19,28 @@ class MarketVendorProductsScreen extends StatefulWidget {
 }
 
 class _MarketVendorProductsScreenState
-    extends State<MarketVendorProductsScreen> {
+    extends State<MarketVendorProductsScreen>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<MarketVendorProvider>().loadProducts();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<MarketVendorProvider>().loadProducts();
+    }
   }
 
   Future<void> _addProduct() async {

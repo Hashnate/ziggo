@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -5,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
 import '../../../core/network/api_client.dart';
+import '../booking_provider.dart';
 import '../market_provider.dart';
 import 'market_checkout_screen.dart';
 import '../../../core/utils/amount_format.dart';
@@ -21,6 +24,7 @@ class MarketVendorScreen extends StatefulWidget {
 class _MarketVendorScreenState extends State<MarketVendorScreen> {
   late Future<List<Map<String, dynamic>>> _future;
   final _searchCtrl = TextEditingController();
+  StreamSubscription? _adminSub;
   String _search = '';
   String? _activeCategory;
 
@@ -31,10 +35,26 @@ class _MarketVendorScreenState extends State<MarketVendorScreen> {
   void initState() {
     super.initState();
     _future = context.read<MarketProvider>().fetchProducts(_vendorId);
+    _adminSub = context.read<BookingProvider>().adminUpdates.listen((data) {
+      if (!mounted) return;
+      final vid = data['vendor_id'];
+      if (vid == null || vid == _vendorId) {
+        _reloadProducts();
+      }
+    });
+  }
+
+  Future<void> _reloadProducts() async {
+    final future = context.read<MarketProvider>().fetchProducts(_vendorId);
+    if (mounted) {
+      setState(() => _future = future);
+    }
+    await future;
   }
 
   @override
   void dispose() {
+    _adminSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -114,8 +134,11 @@ class _MarketVendorScreenState extends State<MarketVendorScreen> {
             listProducts = products;
           }
 
-          return CustomScrollView(
-            slivers: [
+          return RefreshIndicator(
+            onRefresh: _reloadProducts,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
               SliverToBoxAdapter(child: _buildHeader()),
               SliverToBoxAdapter(child: _infoSheet()),
               if (!searching && categories.length > 1)
@@ -155,7 +178,8 @@ class _MarketVendorScreenState extends State<MarketVendorScreen> {
                     ],
                   ),
                 ),
-            ],
+              ],
+            ),
           );
         },
       ),

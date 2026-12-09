@@ -65,11 +65,11 @@ class WSManager:
         for uid in user_ids:
             await self.send(uid, event, payload)
 
-    async def broadcast_all(self, event: str, payload: dict) -> None:
+    async def broadcast_all(self, event: str, payload: dict, *, fcm: bool = True) -> None:
         async with self._lock:
             uids = list(self._connections.keys())
         for uid in uids:
-            await self.send(uid, event, payload)
+            await self.send(uid, event, payload, fcm=fcm)
 
     # -- topic channels (used by admin pages like live-tracking) -------------
 

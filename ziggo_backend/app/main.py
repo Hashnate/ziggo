@@ -70,7 +70,7 @@ async def broadcast_admin_changes_middleware(request: Request, call_next):
     if (path.startswith("/admin") or path.startswith("/admin-api") or path.startswith("/api/v1/admin")) and method in ("POST", "PUT", "DELETE", "PATCH"):
         if 200 <= response.status_code < 400:
             from .services.ws_manager import manager
-            asyncio.create_task(manager.broadcast_all("admin_config_update", {"type": "settings", "path": path}))
+            asyncio.create_task(manager.broadcast_all("admin_config_update", {"type": "settings", "path": path}, fcm=False))
     return response
 
 

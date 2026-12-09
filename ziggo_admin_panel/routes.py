@@ -6241,6 +6241,12 @@ async def admin_restaurant_detail(
     else:
         admin_owes_vendor = -net_owed_to_admin
 
+    cat_ids = {c.id for c in restaurant.categories}
+    uncategorized_items = sorted(
+        [it for it in restaurant.items if it.category_id is None or it.category_id not in cat_ids],
+        key=lambda x: x.id,
+    )
+
     return templates.TemplateResponse(
         request, "restaurant_detail.html",
         {
@@ -6248,7 +6254,8 @@ async def admin_restaurant_detail(
             "active_page": "restaurants",
             "restaurant": restaurant,
             "categories": sorted(restaurant.categories, key=lambda c: c.display_order or 0),
-            "items": restaurant.items,
+            "items": sorted(restaurant.items, key=lambda x: x.id),
+            "uncategorized_items": uncategorized_items,
             "all_food_categories": all_food_categories,
             "selected_food_category_ids": selected_food_category_ids,
             "admin_owes_vendor": float(admin_owes_vendor),
@@ -6286,7 +6293,7 @@ async def admin_restaurant_add_item(
     name: str = Form(...),
     description: str = Form(""),
     price: float = Form(...),
-    category_id: int = Form(...),
+    category_id: str = Form(""),
     image: UploadFile | None = File(None),
     image_url: str = Form(""),
     is_veg: str = Form(""),
@@ -6300,13 +6307,14 @@ async def admin_restaurant_add_item(
     from decimal import Decimal
     from app.models import MenuItem
 
+    parsed_cat_id = int(category_id.strip()) if category_id and category_id.strip().isdigit() else None
     saved_image = await _save_menu_item_image(image)
     final_image_url = saved_image or image_url.strip() or None
 
     db.add(
         MenuItem(
             restaurant_id=restaurant_id,
-            category_id=category_id,
+            category_id=parsed_cat_id,
             name=name.strip(),
             description=description.strip() or None,
             price=Decimal(str(price)),
@@ -6363,11 +6371,12 @@ async def admin_restaurant_edit_item(
     name: str = Form(...),
     description: str = Form(""),
     price: float = Form(...),
-    category_id: int = Form(...),
+    category_id: str = Form(""),
     image: UploadFile | None = File(None),
     image_url: str = Form(""),
     clear_image: str = Form(""),
     is_veg: str = Form(""),
+    is_available: str = Form(""),
     prep_time_min: int = Form(15),
     has_portions: str = Form(""),
     price_half: Optional[float] = Form(None),
@@ -6379,11 +6388,12 @@ async def admin_restaurant_edit_item(
     from app.models import MenuItem
     item = (await db.execute(select(MenuItem).where(MenuItem.id == item_id, MenuItem.restaurant_id == restaurant_id))).scalars().first()
     if item:
+        parsed_cat_id = int(category_id.strip()) if category_id and category_id.strip().isdigit() else None
         saved_image = await _save_menu_item_image(image)
         item.name = name.strip()
         item.description = description.strip() or None
         item.price = Decimal(str(price))
-        item.category_id = category_id
+        item.category_id = parsed_cat_id
         if bool(clear_image):
             item.image_url = None
         elif saved_image:
@@ -6391,6 +6401,7 @@ async def admin_restaurant_edit_item(
         elif image_url.strip():
             item.image_url = image_url.strip()
         item.is_veg = bool(is_veg)
+        item.is_available = bool(is_available)
         item.prep_time_min = prep_time_min
         item.has_portions = bool(has_portions)
         if item.has_portions:

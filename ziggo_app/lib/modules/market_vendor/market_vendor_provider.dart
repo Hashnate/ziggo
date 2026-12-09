@@ -95,6 +95,7 @@ class MarketVendorProvider extends ChangeNotifier {
     final event = msg['event'];
     if (event == 'admin_config_update') {
       loadProfile();
+      loadProducts();
       loadTodayStats();
       loadOrders();
       return;

@@ -7,6 +7,7 @@ User with role=market_owner, then creates the MarketVendor row with
 restaurants). Once approved, the owner OTP-logs in as market_owner and lands
 on the vendor portal.
 """
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import os
@@ -400,6 +401,16 @@ async def delete_ad(
 # ---------------------------------------------------------------------------
 
 
+def _notify_products_changed(vendor_id: int) -> None:
+    asyncio.create_task(
+        manager.broadcast_all(
+            "admin_config_update",
+            {"type": "products", "vendor_id": vendor_id},
+            fcm=False,
+        )
+    )
+
+
 def _product_to_dict(p: Product) -> dict:
     return {
         "id": p.id,
@@ -463,6 +474,7 @@ async def create_product(
     db.add(p)
     await db.commit()
     await db.refresh(p)
+    _notify_products_changed(v.id)
     return _product_to_dict(p)
 
 
@@ -519,6 +531,7 @@ async def update_product(
         p.weight_kg = Decimal(str(body.weight_kg)) if body.weight_kg > 0 else None
     await db.commit()
     await db.refresh(p)
+    _notify_products_changed(p.vendor_id)
     return _product_to_dict(p)
 
 
@@ -529,8 +542,10 @@ async def delete_product(
     user: User = Depends(require_role("market_owner", "restaurant_owner")),
 ):
     p = await _load_owned_product(db, user, product_id)
+    vid = p.vendor_id
     await db.delete(p)
     await db.commit()
+    _notify_products_changed(vid)
     return {"ok": True}
 
 
@@ -546,6 +561,7 @@ async def upload_product_image(
     p.image_url = url
     await db.commit()
     await db.refresh(p)
+    _notify_products_changed(p.vendor_id)
     return _product_to_dict(p)
 
 

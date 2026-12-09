@@ -57,6 +57,49 @@
                     <p class="text-xs text-gray-400">{{ (items | length)|num }} item{{ '' if items|length == 1 else 's' }} across {{ (categories | length)|num }} categor{{ 'y' if categories|length == 1 else 'ies' }}</p>
                 </div>
                 <div class="divide-y divide-gray-100">
+                    {% macro render_menu_item(it) %}
+                    <div class="flex items-center gap-3.5 p-3 bg-gray-50 hover:bg-gray-100/60 transition rounded-xl group relative">
+                        {% if it.image_url %}
+                        <img src="{{ it.image_url }}" alt="{{ it.name }}" class="w-12 h-12 rounded-xl object-cover border border-gray-200 flex-shrink-0 shadow-sm" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');">
+                        <div class="w-12 h-12 bg-amber-50 rounded-xl hidden items-center justify-center text-amber-500 flex-shrink-0 border border-amber-100">
+                            <i class="fas fa-utensils text-sm"></i>
+                        </div>
+                        {% else %}
+                        <div class="w-12 h-12 bg-amber-50 rounded-xl flex items-center justify-center text-amber-500 flex-shrink-0 border border-amber-100">
+                            <i class="fas fa-utensils text-sm"></i>
+                        </div>
+                        {% endif %}
+
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="w-2.5 h-2.5 rounded-full flex-shrink-0 {% if it.is_veg %}bg-green-500{% else %}bg-red-500{% endif %}" title="{% if it.is_veg %}Vegetarian{% else %}Non-Veg{% endif %}"></span>
+                                <p class="font-bold text-sm text-ziggo truncate">{{ it.name }}</p>
+                                {% if not it.is_available %}
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-200 text-gray-600">Unavailable</span>
+                                {% endif %}
+                            </div>
+                            {% if it.description %}<p class="text-xs text-gray-500 truncate mt-0.5">{{ it.description }}</p>{% endif %}
+                        </div>
+                        <div class="flex items-center gap-2 flex-shrink-0">
+                            <span class="font-black text-sm text-gray-800 mr-1">
+                                {% if it.has_portions %}
+                                    Half: Rs.{{ "{:,.0f}".format(it.price_half or (it.price / 2)) }} / Full: Rs.{{ "{:,.0f}".format(it.price) }}
+                                {% else %}
+                                    Rs.{{ "{:,.0f}".format(it.price) }}
+                                {% endif %}
+                            </span>
+                            <button type="button" onclick='openEditItemModal({{ it.id }}, {{ it.name | tojson | safe }}, {{ (it.description or "") | tojson | safe }}, {{ it.price }}, {{ it.category_id | tojson }}, {{ (it.image_url or "") | tojson | safe }}, {{ "true" if it.is_veg else "false" }}, {{ it.prep_time_min | tojson }}, {{ "true" if it.has_portions else "false" }}, {{ it.price_half or 0 }}, {{ it.packing_charge or 0 }}, {{ "true" if it.is_available else "false" }})' class="bg-white shadow-sm border border-gray-200 text-ziggo px-3 py-1.5 rounded-lg text-xs font-bold transition-all hover:bg-gray-50 flex items-center gap-1.5" title="Edit Item">
+                                <i class="fas fa-edit"></i> Edit
+                            </button>
+                            {% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
+                            <button type="button" onclick='confirmDeleteItem({{ it.id }}, {{ it.name | tojson | safe }})' class="bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5" title="Delete Item">
+                                <i class="fas fa-trash"></i> Delete
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% endmacro %}
+
                     {% for cat in categories %}
                     <div class="p-6">
                         <div class="flex items-center justify-between mb-3">
@@ -68,55 +111,34 @@
                         {% if cat_items %}
                             <div class="space-y-2">
                             {% for it in cat_items %}
-                                <div class="flex items-center gap-3.5 p-3 bg-gray-50 hover:bg-gray-100/60 transition rounded-xl group relative">
-                                    {% if it.image_url %}
-                                    <img src="{{ it.image_url }}" alt="{{ it.name }}" class="w-12 h-12 rounded-xl object-cover border border-gray-200 flex-shrink-0 shadow-sm" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');">
-                                    <div class="w-12 h-12 bg-amber-50 rounded-xl hidden items-center justify-center text-amber-500 flex-shrink-0 border border-amber-100">
-                                        <i class="fas fa-utensils text-sm"></i>
-                                    </div>
-                                    {% else %}
-                                    <div class="w-12 h-12 bg-amber-50 rounded-xl flex items-center justify-center text-amber-500 flex-shrink-0 border border-amber-100">
-                                        <i class="fas fa-utensils text-sm"></i>
-                                    </div>
-                                    {% endif %}
-
-                                    <div class="flex-1 min-w-0">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-2.5 h-2.5 rounded-full flex-shrink-0 {% if it.is_veg %}bg-green-500{% else %}bg-red-500{% endif %}" title="{% if it.is_veg %}Vegetarian{% else %}Non-Veg{% endif %}"></span>
-                                            <p class="font-bold text-sm text-ziggo truncate">{{ it.name }}</p>
-                                        </div>
-                                        {% if it.description %}<p class="text-xs text-gray-500 truncate mt-0.5">{{ it.description }}</p>{% endif %}
-                                    </div>
-                                    <div class="flex items-center gap-2 flex-shrink-0">
-                                        <span class="font-black text-sm text-gray-800 mr-1">
-                                            {% if it.has_portions %}
-                                                Half: Rs.{{ "{:,.0f}".format(it.price_half or (it.price / 2)) }} / Full: Rs.{{ "{:,.0f}".format(it.price) }}
-                                            {% else %}
-                                                Rs.{{ "{:,.0f}".format(it.price) }}
-                                            {% endif %}
-                                        </span>
-                                        <button type="button" onclick='openEditItemModal({{ it.id }}, {{ it.name | tojson | safe }}, {{ (it.description or "") | tojson | safe }}, {{ it.price }}, {{ it.category_id | tojson }}, {{ (it.image_url or "") | tojson | safe }}, {{ "true" if it.is_veg else "false" }}, {{ it.prep_time_min | tojson }}, {{ "true" if it.has_portions else "false" }}, {{ it.price_half or 0 }}, {{ it.packing_charge or 0 }})' class="bg-white shadow-sm border border-gray-200 text-ziggo px-3 py-1.5 rounded-lg text-xs font-bold transition-all hover:bg-gray-50 flex items-center gap-1.5" title="Edit Item">
-                                            <i class="fas fa-edit"></i> Edit
-                                        </button>
-                                        {% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
-                                        <button type="button" onclick='confirmDeleteItem({{ it.id }}, {{ it.name | tojson | safe }})' class="bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5" title="Delete Item">
-                                            <i class="fas fa-trash"></i> Delete
-                                        </button>
-                                        {% endif %}
-                                    </div>
-                                </div>
+                                {{ render_menu_item(it) }}
                             {% endfor %}
                             </div>
                         {% else %}
                             <p class="text-xs text-gray-400 italic">No items in this category yet.</p>
                         {% endif %}
                     </div>
-                    {% else %}
+                    {% endfor %}
+
+                    {% if uncategorized_items %}
+                    <div class="p-6">
+                        <div class="flex items-center justify-between mb-3">
+                            <h4 class="font-black text-gray-500 uppercase tracking-widest text-xs">Uncategorized</h4>
+                        </div>
+                        <div class="space-y-2">
+                        {% for it in uncategorized_items %}
+                            {{ render_menu_item(it) }}
+                        {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if not categories and not items %}
                     <div class="p-10 text-center text-gray-400">
                         <i class="fas fa-utensils text-3xl mb-3"></i>
-                        <p class="text-sm font-bold">No menu yet. Add a category to get started →</p>
+                        <p class="text-sm font-bold">No menu yet. Add a category or item to get started →</p>
                     </div>
-                    {% endfor %}
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -143,14 +165,14 @@
             </form>
 
             <!-- Add menu item -->
-            {% if categories %}
             <form method="post" action="/admin/restaurants/{{ restaurant.id }}/items/new" enctype="multipart/form-data"
                   class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
                 <h3 class="font-black text-ziggo">Add menu item</h3>
                 <div>
                     <label class="block text-xs font-bold text-gray-500 mb-1 uppercase">Category</label>
-                    <select name="category_id" required
+                    <select name="category_id"
                             class="w-full p-3 border border-gray-200 rounded-xl outline-none focus:border-ziggo">
+                        <option value="">Uncategorized</option>
                         {% for cat in categories %}
                         <option value="{{ cat.id }}">{{ cat.name }}</option>
                         {% endfor %}
@@ -212,11 +234,6 @@
                     <i class="fas fa-plus mr-2"></i> Add Item
                 </button>
             </form>
-            {% else %}
-            <div class="bg-yellow-50 border border-yellow-200 rounded-2xl p-6 text-sm text-yellow-800 font-bold">
-                Add a category first before adding menu items.
-            </div>
-            {% endif %}
 
             <!-- Home-screen cuisine categories (drives the Food home filter) -->
             <form method="post" action="/admin/restaurants/{{ restaurant.id }}/cuisine-categories"
@@ -285,7 +302,8 @@
         <form id="editItemForm" method="post" enctype="multipart/form-data" class="space-y-4">
             <div>
                 <label class="block text-xs font-bold text-gray-500 mb-1 uppercase">Category</label>
-                <select id="editItemCat" name="category_id" required class="w-full p-3 border border-gray-200 rounded-xl outline-none focus:border-ziggo">
+                <select id="editItemCat" name="category_id" class="w-full p-3 border border-gray-200 rounded-xl outline-none focus:border-ziggo">
+                    <option value="">Uncategorized</option>
                     {% for cat in categories %}
                     <option value="{{ cat.id }}">{{ cat.name }}</option>
                     {% endfor %}
@@ -344,10 +362,16 @@
                 <label class="block text-xs font-bold text-gray-400 mb-1 uppercase">Or Image URL (Optional)</label>
                 <input id="editItemImage" name="image_url" placeholder="optional" class="w-full p-3 border border-gray-200 rounded-xl outline-none focus:border-ziggo text-xs">
             </div>
-            <label class="inline-flex items-center gap-2 cursor-pointer">
-                <input id="editItemVeg" name="is_veg" type="checkbox" class="w-4 h-4">
-                <span class="text-sm font-bold text-gray-700">Vegetarian</span>
-            </label>
+            <div class="flex items-center gap-6">
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                    <input id="editItemVeg" name="is_veg" type="checkbox" class="w-4 h-4">
+                    <span class="text-sm font-bold text-gray-700">Vegetarian</span>
+                </label>
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                    <input id="editItemAvailable" name="is_available" type="checkbox" value="1" class="w-4 h-4">
+                    <span class="text-sm font-bold text-gray-700">Available</span>
+                </label>
+            </div>
             <div class="flex gap-3 pt-2">
                 <button type="button" onclick="closeEditItemModal()" class="px-5 py-3 border border-gray-200 rounded-xl font-bold text-gray-600 hover:bg-gray-50 text-sm">Cancel</button>
                 <button type="submit" class="flex-1 px-4 py-3 bg-ziggo text-white rounded-xl font-bold hover:bg-ziggo-light text-sm">Save Changes</button>
@@ -377,13 +401,13 @@ function deleteCategory() {
     }
 }
 
-function openEditItemModal(id, name, desc, price, cat_id, image, is_veg, prep_time, has_portions, price_half, packing_charge) {
+function openEditItemModal(id, name, desc, price, cat_id, image, is_veg, prep_time, has_portions, price_half, packing_charge, is_available) {
     document.getElementById('editItemForm').action = `/admin/restaurants/{{ restaurant.id }}/items/${id}/edit`;
     document.getElementById('deleteItemForm').action = `/admin/restaurants/{{ restaurant.id }}/items/${id}/delete`;
     document.getElementById('editItemName').value = name;
     document.getElementById('editItemDesc').value = desc || '';
     document.getElementById('editItemPrice').value = price;
-    document.getElementById('editItemCat').value = cat_id;
+    document.getElementById('editItemCat').value = (cat_id !== null && cat_id !== undefined) ? String(cat_id) : '';
     var photoInput = document.getElementById('editItemPhoto');
     if (photoInput) photoInput.value = '';
     var clearChk = document.getElementById('editItemClearImage');
@@ -398,6 +422,8 @@ function openEditItemModal(id, name, desc, price, cat_id, image, is_veg, prep_ti
         imgDiv.classList.add('hidden');
     }
     document.getElementById('editItemVeg').checked = is_veg;
+    var availChk = document.getElementById('editItemAvailable');
+    if (availChk) availChk.checked = (is_available !== false);
     document.getElementById('editItemPrep').value = prep_time || 15;
     
     const hasPortionsCheckbox = document.getElementById('editItemHasPortions');

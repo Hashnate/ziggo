@@ -17,13 +17,28 @@ class RestaurantMenuScreen extends StatefulWidget {
   State<RestaurantMenuScreen> createState() => _RestaurantMenuScreenState();
 }
 
-class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
+class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<RestaurantProvider>().loadMenu();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<RestaurantProvider>().loadMenu();
+    }
   }
 
   Future<void> _addCategory() async {

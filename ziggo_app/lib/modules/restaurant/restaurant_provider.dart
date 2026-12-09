@@ -109,6 +109,7 @@ class RestaurantProvider extends ChangeNotifier {
     }
     if (event == 'admin_config_update') {
       loadProfile();
+      loadMenu();
       loadTodayStats();
       loadOrders();
       return;

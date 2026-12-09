@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../app/app_styles.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../booking_provider.dart';
 import '../food_provider.dart';
 import '../food_ui.dart';
 import 'checkout_screen.dart';
@@ -22,6 +25,7 @@ class _RestaurantDetailScreenState extends State<RestaurantDetailScreen> {
   final ScrollController _scrollCtrl = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
   final Map<String, GlobalKey> _sectionKeys = {};
+  StreamSubscription? _adminSub;
   String _search = '';
   int _activeCategoryIndex = 0;
 
@@ -29,10 +33,26 @@ class _RestaurantDetailScreenState extends State<RestaurantDetailScreen> {
   void initState() {
     super.initState();
     _detailFuture = context.read<FoodProvider>().fetchRestaurantDetail(widget.restaurantId);
+    _adminSub = context.read<BookingProvider>().adminUpdates.listen((data) {
+      if (!mounted) return;
+      final rid = data['restaurant_id'];
+      if (rid == null || rid == widget.restaurantId) {
+        _reloadDetail();
+      }
+    });
+  }
+
+  Future<void> _reloadDetail() async {
+    final future = context.read<FoodProvider>().fetchRestaurantDetail(widget.restaurantId);
+    if (mounted) {
+      setState(() => _detailFuture = future);
+    }
+    await future;
   }
 
   @override
   void dispose() {
+    _adminSub?.cancel();
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -184,9 +204,12 @@ class _RestaurantDetailScreenState extends State<RestaurantDetailScreen> {
 
           final searching = _search.isNotEmpty;
 
-          return CustomScrollView(
-            controller: _scrollCtrl,
-            slivers: [
+          return RefreshIndicator(
+            onRefresh: _reloadDetail,
+            child: CustomScrollView(
+              controller: _scrollCtrl,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
               // 1. Cover Image Header (NOT an appbar, just a sliver that scrolls away)
               SliverToBoxAdapter(
                 child: _buildHeader(r, food),
@@ -225,7 +248,8 @@ class _RestaurantDetailScreenState extends State<RestaurantDetailScreen> {
                 if (activeTab != null && activeTab.value != 'popular')
                   _buildCategorySlivers(activeTab.value, byCat, r),
               ],
-            ],
+              ],
+            ),
           );
         },
       ),
