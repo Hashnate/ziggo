@@ -2899,6 +2899,41 @@ async def admin_rider_delete(
     return RedirectResponse(url="/admin/riders", status_code=303)
 
 
+def _script_json(data) -> str:
+    """JSON for a <script type="application/json"> block. Addresses are typed by customers,
+    so "</script>" in one must not end the block."""
+    import json
+
+    return (
+        json.dumps(data)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def _admin_booking_stops(b: Booking) -> list[dict]:
+    """The stops between pickup and drop, in order. Booking.stops must be loaded."""
+    return [
+        {
+            "order": st.order_index,
+            "address": st.address or f"Stop {st.order_index}",
+            "lat": float(st.lat) if st.lat is not None else None,
+            "lng": float(st.lng) if st.lng is not None else None,
+            "departed": st.departed_at is not None,
+        }
+        for st in (b.stops or [])
+    ]
+
+
+def _admin_stops_fee(b: Booking) -> float:
+    fb = b.fare_breakdown if isinstance(b.fare_breakdown, dict) else {}
+    try:
+        return round(float(fb.get("stops_fee") or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 @router.get("/bookings", response_class=HTMLResponse)
 async def admin_bookings(
     request: Request,
@@ -2953,6 +2988,7 @@ async def admin_bookings(
         .options(
             selectinload(Booking.customer).selectinload(Customer.user),
             selectinload(Booking.driver).selectinload(Driver.user),
+            selectinload(Booking.stops),
         )
         .where(
             Booking.is_flash == False,
@@ -3003,6 +3039,7 @@ async def admin_bookings(
         .options(
             selectinload(Booking.customer).selectinload(Customer.user),
             selectinload(Booking.driver).selectinload(Driver.user),
+            selectinload(Booking.stops),
         )
         .where(and_(*table_where))
         .order_by(desc(Booking.id))
@@ -3048,10 +3085,12 @@ async def admin_bookings(
             "lady_driver_requested": bool(b.lady_driver_requested),
             "booked_at": b.booked_at.isoformat() if b.booked_at else "",
             "route_version": route_service.version(b),
+            "stops": _admin_booking_stops(b),
+            "stops_fee": _admin_stops_fee(b),
         }
 
-    active_bookings_json = json.dumps([_serialize_booking(b) for b in active_bookings])
-    table_bookings_json = json.dumps([_serialize_booking(b) for b in bookings])
+    active_bookings_json = _script_json([_serialize_booking(b) for b in active_bookings])
+    table_bookings_json = _script_json([_serialize_booking(b) for b in bookings])
     online_drivers_json = "[]"
 
     return templates.TemplateResponse(
@@ -3109,6 +3148,7 @@ async def admin_bookings_feed(
         .options(
             selectinload(Booking.customer).selectinload(Customer.user),
             selectinload(Booking.driver).selectinload(Driver.user),
+            selectinload(Booking.stops),
         )
         .where(
             Booking.is_flash == False,
@@ -3124,6 +3164,7 @@ async def admin_bookings_feed(
         .options(
             selectinload(Booking.customer).selectinload(Customer.user),
             selectinload(Booking.driver).selectinload(Driver.user),
+            selectinload(Booking.stops),
         )
         .where(Booking.is_flash == False, Booking.is_courier == False)
         .order_by(desc(Booking.id))
@@ -3183,6 +3224,8 @@ async def admin_bookings_feed(
             "lady_driver_requested": bool(b.lady_driver_requested),
             "booked_at": format_colombo_dt(b.booked_at, "%Y-%m-%d %H:%M") if b.booked_at else "",
             "route_version": route_service.version(b),
+            "stops": _admin_booking_stops(b),
+            "stops_fee": _admin_stops_fee(b),
         }
 
     return {

@@ -244,6 +244,7 @@
                             <span class="text-xs text-gray-800 font-semibold truncate block" id="trackedPickup">--</span>
                         </div>
                     </div>
+                    <div id="trackedStops" class="space-y-1.5 hidden"></div>
                     <div class="flex items-start gap-2">
                         <span class="w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center text-[8px] mt-0.5 shrink-0 shadow-sm font-black">B</span>
                         <div class="min-w-0 flex-1">
@@ -392,6 +393,13 @@
                     </td>
                     <td class="px-6 py-3 text-xs text-gray-600">
                         <div>{{ b.pickup_address[:30] if b.pickup_address else '' }}…</div>
+                        {% for st in b.stops %}
+                        {% set st_addr = st.address or ('Stop ' ~ st.order_index) %}
+                        <div class="flex items-center gap-1 text-amber-700 my-0.5" title="Stop {{ st.order_index }}: {{ st_addr }}">
+                            <span class="w-3.5 h-3.5 rounded-full bg-amber-500 text-white flex items-center justify-center text-[8px] font-black shrink-0">{{ st.order_index }}</span>
+                            <span>{{ st_addr[:30] }}{% if st_addr|length > 30 %}…{% endif %}</span>
+                        </div>
+                        {% endfor %}
                         <div class="text-gray-400">→ {{ b.drop_address[:30] if b.drop_address else '' }}…</div>
                         <div class="flex items-center gap-1.5 mt-1.5 flex-wrap">
                             {% if b.pickup_lat and b.drop_lat %}
@@ -447,6 +455,10 @@
                     </td>
                     <td class="px-6 py-3 text-sm font-normal zi-num">
                         <span class="font-bold">Rs.{{ "{:,.0f}".format(b.final_amount or 0) }}</span>
+                        {% if b.stops %}
+                        {% set stops_fee = (b.fare_breakdown.get('stops_fee') if b.fare_breakdown is mapping else 0) or 0 %}
+                        <div class="text-[10px] text-amber-700 font-semibold mt-0.5 whitespace-nowrap">{% if stops_fee %}incl. {% endif %}{{ b.stops|length }} stop{{ 's' if b.stops|length != 1 }}{% if stops_fee %} +Rs.{{ "{:,.0f}".format(stops_fee) }}{% endif %}</div>
+                        {% endif %}
                         {% if b.promo_code %}
                         <div><span class="text-[10px] text-purple-600 font-bold bg-purple-50 px-1.5 py-0.5 rounded uppercase">{{ b.promo_code }}</span></div>
                         {% endif %}
@@ -882,9 +894,67 @@
         });
     }
 
+    // Stops between pickup and drop (multi-stop rides), in order. remainingOnly skips
+    // the ones the driver has already left.
+    function bookingStops(b, remainingOnly) {
+        return ((b && b.stops) || []).filter(function(s) {
+            return s.lat != null && s.lng != null && !(remainingOnly && s.departed);
+        });
+    }
+
+    function stopWaypoints(b, remainingOnly) {
+        return bookingStops(b, remainingOnly).map(function(s) {
+            return { location: { lat: s.lat, lng: s.lng }, stopover: true };
+        });
+    }
+
+    function stopPoints(b, remainingOnly) {
+        return bookingStops(b, remainingOnly).map(function(s) { return { lat: s.lat, lng: s.lng }; });
+    }
+
+    // Distance and time of a whole Google route: one leg per stop, plus one.
+    function routeTotals(route) {
+        var legs = (route && route.legs) || [];
+        if (legs.length === 1) {
+            return {
+                distanceText: legs[0].distance ? legs[0].distance.text : '',
+                durationText: legs[0].duration ? legs[0].duration.text : ''
+            };
+        }
+        var m = 0, sec = 0;
+        legs.forEach(function(leg) {
+            m += (leg.distance && leg.distance.value) || 0;
+            sec += (leg.duration && leg.duration.value) || 0;
+        });
+        return {
+            distanceText: m ? (m / 1000).toFixed(1) + ' km' : '',
+            durationText: sec ? Math.max(1, Math.round(sec / 60)) + ' mins' : ''
+        };
+    }
+
+    function escapeHtmlText(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
     function updateTrackedRideCard(b) {
         var card = document.getElementById('trackedRideCard');
         if (!card || !b) return;
+        var stopsEl = document.getElementById('trackedStops');
+        if (stopsEl) {
+            var stops = b.stops || [];
+            stopsEl.innerHTML = stops.map(function(s) {
+                var addr = escapeHtmlText(s.address || ('Stop ' + s.order));
+                return '<div class="flex items-start gap-2">' +
+                    '<span class="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center text-[8px] mt-0.5 shrink-0 shadow-sm font-black">' + escapeHtmlText(s.order) + '</span>' +
+                    '<div class="min-w-0 flex-1">' +
+                    '<span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">Stop ' + escapeHtmlText(s.order) + (s.departed ? ' · done' : '') + '</span>' +
+                    '<span class="text-xs text-gray-800 font-semibold truncate block" title="' + addr + '">' + addr + '</span>' +
+                    '</div></div>';
+            }).join('');
+            stopsEl.classList.toggle('hidden', stops.length === 0);
+        }
         document.getElementById('trackedRef').textContent = b.booking_ref;
         var statusBadge = document.getElementById('trackedStatusBadge');
         if (statusBadge) {
@@ -1551,12 +1621,14 @@
                 directionsService.route({
                     origin: pickupLoc,
                     destination: dropLoc,
+                    waypoints: stopWaypoints(b, false),
+                    optimizeWaypoints: false,
                     travelMode: google.maps.TravelMode.DRIVING
                 }, function(tripRes, tripStatus) {
                     if (gen !== routeDrawGen) return;
                     var tripPath = (tripStatus === google.maps.DirectionsStatus.OK)
                         ? tripRes.routes[0].overview_path
-                        : [pickupLoc, dropLoc];
+                        : [pickupLoc].concat(stopPoints(b, false), [dropLoc]);
 
                     renderPolyline(tripPath, '#64748B', 3.5, 8, false, true);
 
@@ -1580,21 +1652,23 @@
             directionsService.route({
                 origin: originLoc,
                 destination: dropLoc,
+                waypoints: stopWaypoints(b, true),
+                optimizeWaypoints: false,
                 travelMode: google.maps.TravelMode.DRIVING
             }, function(tripRes, tripStatus) {
                 if (gen !== routeDrawGen) return;
                 var tripPath = (tripStatus === google.maps.DirectionsStatus.OK)
                     ? tripRes.routes[0].overview_path
-                    : [originLoc, dropLoc];
+                    : [originLoc].concat(stopPoints(b, true), [dropLoc]);
 
                 drawTripProgress(b ? b.id : null, tripPath, driverLoc);
                 activeRoutePath = tripPath;
 
                 if (onRouteReady && tripRes && tripRes.routes[0] && tripRes.routes[0].legs[0]) {
-                    var leg = tripRes.routes[0].legs[0];
+                    var totals = routeTotals(tripRes.routes[0]);
                     onRouteReady({
-                        distanceText: leg.distance ? leg.distance.text : '',
-                        durationText: leg.duration ? leg.duration.text : '',
+                        distanceText: totals.distanceText,
+                        durationText: totals.durationText,
                         path: tripPath,
                         status: normStatus
                     });
@@ -1603,25 +1677,27 @@
             return;
         }
 
-        // 3. Completed, Searching, Cancelled, or overview: direct Pickup -> Dropoff route
+        // 3. Completed, Searching, Cancelled, or overview: Pickup -> stops -> Dropoff route
         directionsService.route({
             origin: pickupLoc,
             destination: dropLoc,
+            waypoints: stopWaypoints(b, false),
+            optimizeWaypoints: false,
             travelMode: google.maps.TravelMode.DRIVING
         }, function(result, dirStatus) {
             if (gen !== routeDrawGen) return;
             var path = (dirStatus === google.maps.DirectionsStatus.OK)
                 ? result.routes[0].overview_path
-                : [pickupLoc, dropLoc];
+                : [pickupLoc].concat(stopPoints(b, false), [dropLoc]);
 
             renderPolyline(path, '#2563EB', 5, 11, false, false);
             activeRoutePath = path;
 
             if (onRouteReady && result && result.routes[0] && result.routes[0].legs[0]) {
-                var leg = result.routes[0].legs[0];
+                var totals = routeTotals(result.routes[0]);
                 onRouteReady({
-                    distanceText: leg.distance ? leg.distance.text : '',
-                    durationText: leg.duration ? leg.duration.text : '',
+                    distanceText: totals.distanceText,
+                    durationText: totals.durationText,
                     path: path,
                     status: normStatus
                 });
@@ -1810,6 +1886,36 @@
         });
         dropMarker.addListener('click', function() { dropInfo.open(map, dropMarker); });
         activeMarkers.push(dropMarker);
+
+        // Stop markers, numbered in order
+        bookingStops(b, false).forEach(function(s) {
+            var stopLoc = { lat: s.lat, lng: s.lng };
+            bounds.extend(stopLoc);
+            var stopMarker = new google.maps.Marker({
+                position: stopLoc,
+                map: map,
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 10,
+                    fillColor: '#F59E0B',
+                    fillOpacity: 1,
+                    strokeColor: '#FFFFFF',
+                    strokeWeight: 2
+                },
+                label: { text: String(s.order), color: '#FFFFFF', fontSize: '11px', fontWeight: '900' },
+                title: 'Stop ' + s.order + ': ' + (s.address || ''),
+                zIndex: 59
+            });
+            var stopInfo = new google.maps.InfoWindow({
+                content: '<div style="font-family:inherit;padding:2px;">' +
+                         '<span style="background:#F59E0B;color:#fff;font-weight:900;font-size:10px;padding:2px 6px;border-radius:4px;">STOP ' + escapeHtmlText(s.order) + '</span>' +
+                         '<p style="font-weight:800;color:#0f172a;margin:4px 0 2px;">' + escapeHtmlText(s.address || ('Stop ' + s.order)) + '</p>' +
+                         '<p style="font-size:11px;color:#64748b;margin:0;">Ref: ' + escapeHtmlText(b.booking_ref) + (s.departed ? ' • done' : '') + '</p>' +
+                         '</div>'
+            });
+            stopMarker.addListener('click', function() { stopInfo.open(map, stopMarker); });
+            activeMarkers.push(stopMarker);
+        });
 
         // Vehicle Top View Marker (only when driver assigned)
         if (driverLoc && normStatus !== 'searching') {
