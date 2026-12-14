@@ -1528,6 +1528,284 @@ async def admin_driver_detail_redirect(
     return RedirectResponse(url=f"/admin/drivers/{driver_id}/edit{query_str}", status_code=303)
 
 
+def _normalize_driver_phone(raw: str) -> str:
+    """Normalize Sri Lankan mobile input (spaces, +94, 94, 9-digit) to 07XXXXXXXX."""
+    cleaned = re.sub(r"[\s\-()]+", "", raw or "")
+    if cleaned.startswith("+94"):
+        cleaned = "0" + cleaned[3:]
+    elif cleaned.startswith("94") and len(cleaned) == 11:
+        cleaned = "0" + cleaned[2:]
+    elif len(cleaned) == 9 and cleaned.isdigit() and cleaned.startswith("7"):
+        cleaned = "0" + cleaned
+    return cleaned
+
+
+def _phone_lookup_variants(raw: str, normalized: str) -> list[str]:
+    """Return all common DB representations of a phone number to avoid duplicate misses."""
+    variants = []
+    for v in (raw.strip(), normalized):
+        if v and v not in variants:
+            variants.append(v)
+    if len(normalized) == 10 and normalized.startswith("0") and normalized.isdigit():
+        for v in ("+94" + normalized[1:], "94" + normalized[1:], normalized[1:]):
+            if v not in variants:
+                variants.append(v)
+    return variants
+
+
+async def _load_driver_edit_extras(db: AsyncSession, d: Driver) -> tuple[list[dict], list]:
+    """Load KYC document cards and deduplicated DriverVehicle list for driver_edit.html."""
+    from app.models import DriverDocument
+
+    docs_by_kind = {}
+    try:
+        dq = await db.execute(
+            select(DriverDocument).where(DriverDocument.driver_id == d.id)
+        )
+        docs_by_kind = {row.document_type: row for row in dq.scalars().all()}
+    except Exception as ex:
+        logger.warning(f"Error loading DriverDocuments: {ex}")
+
+    docs = []
+    for kind, label in [
+        ("nic_front", "NIC Front"),
+        ("nic_back", "NIC Back"),
+        ("license_front", "Driving License Front"),
+        ("license_back", "Driving License Back"),
+        ("insurance", "Insurance"),
+        ("year_license", "Year License"),
+        ("vehicle_front", "Vehicle Photo — Front"),
+        ("vehicle_back", "Vehicle Photo — Back"),
+    ]:
+        row = docs_by_kind.get(kind)
+        up_str = ""
+        if row and row.uploaded_at:
+            up_str = row.uploaded_at.strftime("%Y-%m-%d") if hasattr(row.uploaded_at, "strftime") else str(row.uploaded_at)[:10]
+        docs.append({
+            "kind": kind,
+            "label": label,
+            "id": row.id if row else None,
+            "document_url": row.document_url if row else None,
+            "is_verified": bool(row.is_verified) if row else False,
+            "uploaded_at": up_str,
+        })
+
+    driver_vehicles = []
+    try:
+        vq = await db.execute(
+            select(DriverVehicle).where(DriverVehicle.driver_id == d.id).order_by(DriverVehicle.created_at.asc())
+        )
+        raw_vehicles = list(vq.scalars().all())
+        if not raw_vehicles and d.vehicle_number and d.vehicle_type:
+            try:
+                yr_val = None
+                if d.vehicle_year:
+                    try:
+                        yr_val = int(d.vehicle_year)
+                    except (ValueError, TypeError):
+                        yr_val = None
+                new_v = DriverVehicle(
+                    driver_id=d.id,
+                    vehicle_type=d.vehicle_type,
+                    vehicle_number=(d.vehicle_number or "").strip().upper(),
+                    vehicle_model=d.vehicle_model,
+                    vehicle_color=d.vehicle_color,
+                    vehicle_year=yr_val,
+                    vehicle_photo_url=d.vehicle_photo_url,
+                    is_approved=bool(d.is_approved),
+                    is_active=True,
+                    approved_at=d.approved_at,
+                )
+                db.add(new_v)
+                await db.commit()
+                await db.refresh(new_v)
+                raw_vehicles = [new_v]
+            except Exception as ex:
+                await db.rollback()
+                logger.warning(f"Could not auto-create primary DriverVehicle: {ex}")
+
+        seen_plates = {}
+        unique_vehs = []
+        for veh in raw_vehicles:
+            cp = re.sub(r"[^A-Z0-9]", "", (veh.vehicle_number or "").upper())
+            if not cp:
+                unique_vehs.append(veh)
+                continue
+            if cp in seen_plates:
+                existing = seen_plates[cp]
+                if (not existing.is_approved and veh.is_approved) or (not existing.is_active and veh.is_active) or veh.id > existing.id:
+                    unique_vehs[unique_vehs.index(existing)] = veh
+                    seen_plates[cp] = veh
+            else:
+                seen_plates[cp] = veh
+                unique_vehs.append(veh)
+
+        has_active = False
+        for veh in unique_vehs:
+            if veh.is_active:
+                if has_active:
+                    veh.is_active = False
+                else:
+                    has_active = True
+        driver_vehicles = unique_vehs
+    except Exception as ex:
+        logger.error(f"Error querying DriverVehicle: {ex}")
+        driver_vehicles = []
+
+    return docs, driver_vehicles
+
+
+async def _classify_phone_clash(db: AsyncSession, clash: User, target_phone: str) -> dict:
+    """Classify an existing account holding target_phone into blocked, empty_shell, or has_history."""
+    from app.models import (
+        DriverDocument,
+        ReferralBonus,
+        FoodOrder,
+        Restaurant,
+        MarketOrder,
+        MarketVendor,
+        EventOrder,
+        WalletTransaction,
+        WalletTopupRequest,
+        Complaint,
+        EmergencyAlert,
+        Incident,
+        DriverPayout,
+        DriverWalletGrant,
+        DriverWalletCredit,
+        CorporateMember,
+    )
+
+    clash_driver = (await db.execute(select(Driver).where(Driver.user_id == clash.id))).scalars().first()
+    clash_customer = (await db.execute(select(Customer).where(Customer.user_id == clash.id))).scalars().first()
+
+    owns_rest = (await db.execute(select(Restaurant.id).where(Restaurant.owner_id == clash.id).limit(1))).scalar()
+    owns_mkt = (await db.execute(select(MarketVendor.id).where(MarketVendor.owner_id == clash.id).limit(1))).scalar()
+
+    if clash.role in (UserRole.ADMIN, UserRole.RESTAURANT_OWNER, UserRole.MARKET_OWNER) or owns_rest or owns_mkt:
+        role_label = clash.role.value.replace("_", " ").title()
+        return {
+            "kind": "blocked",
+            "account_label": f"{role_label} #{clash.id}",
+            "summary": f"{target_phone} belongs to {role_label} account '{clash.full_name or 'Unnamed'}' (#{clash.id}) and cannot be reassigned.",
+        }
+
+    if clash_driver and (
+        clash_driver.is_approved
+        or bool((clash_driver.vehicle_number or "").strip())
+        or bool((clash_driver.nic_number or "").strip())
+        or bool((clash_driver.license_number or "").strip())
+    ):
+        status_lbl = "Approved Driver" if clash_driver.is_approved else "Registered Driver"
+        plate = f" • {clash_driver.vehicle_number}" if clash_driver.vehicle_number else ""
+        return {
+            "kind": "blocked",
+            "account_label": f"{status_lbl} #{clash_driver.id}",
+            "summary": f"{target_phone} is already used by {status_lbl} #{clash_driver.id} ({clash.full_name or 'Unnamed'}{plate}).",
+        }
+
+    rides = 0
+    orders = 0
+    wallet_items = 0
+    other_refs = 0
+
+    if clash_customer:
+        rides += (await db.execute(select(func.count(Booking.id)).where(Booking.customer_id == clash_customer.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(FoodOrder.id)).where(FoodOrder.customer_id == clash_customer.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(MarketOrder.id)).where(MarketOrder.customer_id == clash_customer.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(EventOrder.id)).where(EventOrder.customer_id == clash_customer.id))).scalar() or 0
+        if (clash_customer.wallet_balance or 0) > 0:
+            wallet_items += 1
+
+    if clash_driver:
+        rides += (await db.execute(select(func.count(Booking.id)).where(Booking.driver_id == clash_driver.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(FoodOrder.id)).where(FoodOrder.driver_id == clash_driver.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(MarketOrder.id)).where(MarketOrder.driver_id == clash_driver.id))).scalar() or 0
+        if (clash_driver.total_earnings or 0) > 0:
+            wallet_items += 1
+        other_refs += (await db.execute(select(func.count(DriverDocument.id)).where(DriverDocument.driver_id == clash_driver.id))).scalar() or 0
+        other_refs += (await db.execute(select(func.count(DriverVehicle.id)).where(DriverVehicle.driver_id == clash_driver.id))).scalar() or 0
+        other_refs += (await db.execute(select(func.count(DriverWalletCredit.id)).where(DriverWalletCredit.driver_id == clash_driver.id))).scalar() or 0
+
+    wallet_items += (await db.execute(select(func.count(WalletTransaction.id)).where(WalletTransaction.user_id == clash.id))).scalar() or 0
+    wallet_items += (await db.execute(select(func.count(WalletTopupRequest.id)).where(or_(WalletTopupRequest.user_id == clash.id, WalletTopupRequest.approved_by_id == clash.id)))).scalar() or 0
+    wallet_items += (await db.execute(select(func.count(DriverPayout.id)).where(DriverPayout.user_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(DriverWalletGrant.id)).where(DriverWalletGrant.created_by_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(Complaint.id)).where(or_(Complaint.user_id == clash.id, Complaint.assigned_to == clash.id)))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(EmergencyAlert.id)).where(or_(EmergencyAlert.user_id == clash.id, EmergencyAlert.acknowledged_by == clash.id)))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(Incident.id)).where(Incident.reported_by_user_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(ReferralBonus.id)).where(or_(ReferralBonus.referrer_user_id == clash.id, ReferralBonus.referred_user_id == clash.id)))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(User.id)).where(User.referred_by_user_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(DriverDocument.id)).where(DriverDocument.verified_by == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(CorporateMember.id)).where(CorporateMember.user_id == clash.id))).scalar() or 0
+
+    if clash_driver:
+        acct_label = f"Incomplete Driver #{clash_driver.id}"
+    elif clash_customer:
+        acct_label = f"Customer #{clash_customer.id}"
+    else:
+        acct_label = f"User #{clash.id}"
+
+    total_activity = rides + orders + wallet_items + other_refs
+    if total_activity == 0:
+        return {
+            "kind": "empty_shell",
+            "account_label": acct_label,
+            "summary": f"Unused duplicate signup ({acct_label})",
+        }
+
+    parts = []
+    if rides:
+        parts.append(f"{rides} ride{'s' if rides != 1 else ''}")
+    if orders:
+        parts.append(f"{orders} order{'s' if orders != 1 else ''}")
+    if wallet_items:
+        parts.append("wallet activity")
+    if not parts:
+        parts.append("account records")
+    activity_text = ", ".join(parts)
+    name_text = f" '{clash.full_name}'" if clash.full_name else ""
+    return {
+        "kind": "has_history",
+        "phone": target_phone,
+        "account_label": acct_label,
+        "summary": f"{target_phone} is linked to {acct_label}{name_text} ({activity_text}).",
+    }
+
+
+async def _release_phone_from_clash(
+    db: AsyncSession, clash: User, clash_kind: str, target_phone: str
+) -> str:
+    """Free target_phone from a clashing dummy/customer account cleanly without FK errors."""
+    import secrets
+
+    if clash_kind == "empty_shell":
+        try:
+            async with db.begin_nested():
+                await db.delete(clash)
+                await db.flush()
+            return "reclaimed"
+        except Exception as ex:
+            logger.warning(f"Could not delete empty shell User #{clash.id}; archiving instead: {ex}")
+
+    base = f"x{clash.id}_{target_phone}"
+    archived = base[:20]
+    taken = (await db.execute(select(User.id).where(User.phone_number == archived, User.id != clash.id))).scalar()
+    if taken:
+        archived = f"x{clash.id}_{secrets.token_hex(4)}"[:20]
+
+    clash.phone_number = archived
+    clash.is_active = False
+    clash.notification_token = None
+    clash_driver = (await db.execute(select(Driver).where(Driver.user_id == clash.id))).scalars().first()
+    if clash_driver:
+        clash_driver.is_online = False
+        clash_driver.is_approved = False
+        clash_driver.status = DriverStatus.SUSPENDED
+    await db.flush()
+    return "archived"
+
+
 @router.get("/drivers/{driver_id}/edit", response_class=HTMLResponse)
 async def admin_drivers_edit_form(
     driver_id: int,
@@ -1568,114 +1846,7 @@ async def admin_drivers_edit_form(
             if is_incomplete:
                 back_url = "/admin/drivers?status=incomplete"
 
-        # BRD: load uploaded KYC documents so the admin can verify them inline
-        from app.models import DriverDocument
-        docs_by_kind = {}
-        try:
-            dq = await db.execute(
-                select(DriverDocument).where(DriverDocument.driver_id == d.id)
-            )
-            docs_by_kind = {row.document_type: row for row in dq.scalars().all()}
-        except Exception as ex:
-            logger.warning(f"Error loading DriverDocuments: {ex}")
-
-        docs = []
-        for kind, label in [
-            ("nic_front", "NIC Front"),
-            ("nic_back", "NIC Back"),
-            ("license_front", "Driving License Front"),
-            ("license_back", "Driving License Back"),
-            ("insurance", "Insurance"),
-            ("year_license", "Year License"),
-            ("vehicle_front", "Vehicle Photo — Front"),
-            ("vehicle_back", "Vehicle Photo — Back"),
-        ]:
-            row = docs_by_kind.get(kind)
-            up_str = ""
-            if row and row.uploaded_at:
-                if hasattr(row.uploaded_at, "strftime"):
-                    up_str = row.uploaded_at.strftime("%Y-%m-%d")
-                else:
-                    up_str = str(row.uploaded_at)[:10]
-
-            docs.append({
-                "kind": kind,
-                "label": label,
-                "id": row.id if row else None,
-                "document_url": row.document_url if row else None,
-                "is_verified": bool(row.is_verified) if row else False,
-                "uploaded_at": up_str,
-            })
-
-        # BRD: load registered vehicles for multi-vehicle management
-        driver_vehicles = []
-        try:
-            vq = await db.execute(
-                select(DriverVehicle).where(DriverVehicle.driver_id == d.id).order_by(DriverVehicle.created_at.asc())
-            )
-            raw_vehicles = list(vq.scalars().all())
-            if not raw_vehicles and d.vehicle_number and d.vehicle_type:
-                try:
-                    yr_val = None
-                    if d.vehicle_year:
-                        try:
-                            yr_val = int(d.vehicle_year)
-                        except (ValueError, TypeError):
-                            yr_val = None
-
-                    new_v = DriverVehicle(
-                        driver_id=d.id,
-                        vehicle_type=d.vehicle_type,
-                        vehicle_number=(d.vehicle_number or "").strip().upper(),
-                        vehicle_model=d.vehicle_model,
-                        vehicle_color=d.vehicle_color,
-                        vehicle_year=yr_val,
-                        vehicle_photo_url=d.vehicle_photo_url,
-                        is_approved=bool(d.is_approved),
-                        is_active=True,
-                        approved_at=d.approved_at,
-                    )
-                    db.add(new_v)
-                    await db.commit()
-                    await db.refresh(new_v)
-                    raw_vehicles = [new_v]
-                except Exception as ex:
-                    await db.rollback()
-                    logger.warning(f"Could not auto-create primary DriverVehicle: {ex}")
-
-            # Deduplicate by clean plate (alphanumeric uppercase) for display
-            import re
-            seen_plates = {}
-            unique_vehs = []
-            for veh in raw_vehicles:
-                cp = re.sub(r'[^A-Z0-9]', '', (veh.vehicle_number or '').upper())
-                if not cp:
-                    unique_vehs.append(veh)
-                    continue
-                if cp in seen_plates:
-                    existing = seen_plates[cp]
-                    # Prefer approved, or active, or higher ID
-                    if (not existing.is_approved and veh.is_approved) or (not existing.is_active and veh.is_active) or veh.id > existing.id:
-                        idx = unique_vehs.index(existing)
-                        unique_vehs[idx] = veh
-                        seen_plates[cp] = veh
-                else:
-                    seen_plates[cp] = veh
-                    unique_vehs.append(veh)
-
-            # Ensure at most one vehicle shows as active
-            has_active = False
-            for veh in unique_vehs:
-                if veh.is_active:
-                    if has_active:
-                        veh.is_active = False
-                    else:
-                        has_active = True
-
-            driver_vehicles = unique_vehs
-        except Exception as ex:
-            logger.error(f"Error querying DriverVehicle: {ex}")
-            driver_vehicles = []
+        docs, driver_vehicles = await _load_driver_edit_extras(db, d)
 
         from app.models import FareSetting
         cats_q = await db.execute(
@@ -1694,6 +1865,9 @@ async def admin_drivers_edit_form(
                 "vehicles": driver_vehicles,
                 "categories": categories,
                 "error": None,
+                "toast_title": None,
+                "clash_info": None,
+                "form_phone": None,
                 "back_url": back_url,
             },
         )
@@ -1730,6 +1904,7 @@ async def admin_drivers_edit_submit(
     area: str = Form(""),
     is_approved: str = Form(""),
     remove_photo: str = Form(""),
+    reassign_phone: str = Form(""),
     gender: str = Form("auto"),
     return_to: str = Form(""),
     profile_photo: UploadFile | None = File(None),
@@ -1776,7 +1951,17 @@ async def admin_drivers_edit_submit(
     categories = cats_q.scalars().all()
     valid_types = {c.service_type.lower() for c in categories} | {"bike", "tuk", "car", "van", "truck"}
 
-    def _err(msg: str, status: int = 400):
+    raw_phone_input = (phone_number or "").strip()
+    old_phone_raw = (user.phone_number or "").strip() if user and user.phone_number else ""
+    new_phone_norm = _normalize_driver_phone(raw_phone_input)
+
+    async def _err(
+        msg: str,
+        status: int = 400,
+        toast_title: str = "Update Failed",
+        clash_info: Optional[dict] = None,
+    ):
+        docs, driver_vehicles = await _load_driver_edit_extras(db, d)
         return templates.TemplateResponse(
             request, "driver_edit.html",
             {
@@ -1784,26 +1969,59 @@ async def admin_drivers_edit_submit(
                 "active_page": "drivers",
                 "driver": d,
                 "user": user,
-                "documents": [],
+                "documents": docs,
+                "vehicles": driver_vehicles,
                 "categories": categories,
                 "error": msg,
+                "toast_title": toast_title,
+                "clash_info": clash_info,
+                "form_phone": raw_phone_input,
                 "back_url": back_url,
             },
             status_code=status,
         )
 
     if vehicle_type.strip().lower() not in valid_types:
-        return _err("Invalid vehicle type")
+        return await _err("Invalid vehicle type", toast_title="Invalid Vehicle Type")
 
-    # Phone-number uniqueness (excluding this user)
-    if phone_number != user.phone_number:
+    phone_input_changed = (raw_phone_input != old_phone_raw)
+    if phone_input_changed and not (len(new_phone_norm) == 10 and new_phone_norm.isdigit() and new_phone_norm.startswith("0")):
+        return await _err(
+            "Enter a valid 10-digit Sri Lankan mobile number (e.g. 0771234567).",
+            status=400,
+            toast_title="Invalid Phone Number",
+        )
+
+    target_phone = new_phone_norm if (len(new_phone_norm) == 10 and new_phone_norm.isdigit() and new_phone_norm.startswith("0")) else raw_phone_input
+    phone_changed = (target_phone != old_phone_raw)
+    clash_resolution = None
+    reclaimed_label = None
+
+    if phone_changed:
+        variants = _phone_lookup_variants(raw_phone_input, target_phone)
         clash = (
             await db.execute(
-                select(User).where(User.phone_number == phone_number, User.id != user.id)
+                select(User).where(User.phone_number.in_(variants), User.id != user.id)
             )
         ).scalars().first()
         if clash:
-            return _err("Phone number already used by another account", status=409)
+            info = await _classify_phone_clash(db, clash, target_phone)
+            if info["kind"] == "blocked":
+                return await _err(
+                    info["summary"],
+                    status=409,
+                    toast_title="Phone Number Conflict",
+                )
+            elif info["kind"] == "has_history" and not reassign_phone:
+                return await _err(
+                    f"{info['summary']} Tick 'Transfer phone number from that account' below and click Save to move {target_phone} to this driver.",
+                    status=409,
+                    toast_title="Confirm Phone Transfer",
+                    clash_info=info,
+                )
+            else:
+                reclaimed_label = info["account_label"]
+                clash_resolution = await _release_phone_from_clash(db, clash, info["kind"], target_phone)
 
     # NIC / License / Vehicle number uniqueness (excluding this driver)
     for field, value, label in [
@@ -1815,7 +2033,11 @@ async def admin_drivers_edit_submit(
             await db.execute(select(Driver).where(field == value, Driver.id != d.id))
         ).scalars().first()
         if clash:
-            return _err(f"{label} already in use by another driver", status=409)
+            return await _err(
+                f"{label} '{value}' is already in use by Driver #{clash.id}.",
+                status=409,
+                toast_title=f"Duplicate {label}",
+            )
 
     # Photo handling: new upload wins; otherwise keep or clear based on remove_photo
     new_photo_url = await _save_uploaded_photo(profile_photo)
@@ -1824,7 +2046,11 @@ async def admin_drivers_edit_submit(
     elif remove_photo:
         user.profile_photo = None
 
-    user.phone_number = phone_number
+    user.phone_number = target_phone
+    if phone_changed:
+        user.notification_token = None
+        if user.role == UserRole.CUSTOMER:
+            user.role = UserRole.DRIVER
     user.full_name = full_name
     user.email = email or None
 
@@ -1844,7 +2070,10 @@ async def admin_drivers_edit_submit(
     approved_now = bool(is_approved)
     if approved_now:
         if not vehicle_number or not nic_number or not license_number or not full_name:
-            return _err("Cannot approve driver: Full Name, NIC, License, and Vehicle Number are required before approval.")
+            return await _err(
+                "Cannot approve driver: Full Name, NIC, License, and Vehicle Number are required before approval.",
+                toast_title="Missing Required Details",
+            )
         if not d.is_approved:
             d.is_approved = True
             d.status = DriverStatus.APPROVED
@@ -1855,7 +2084,6 @@ async def admin_drivers_edit_submit(
         d.status = DriverStatus.SUSPENDED
 
     # Synchronize primary/active DriverVehicle record
-    import re
     norm_v_num = re.sub(r'[^A-Z0-9]', '', (d.vehicle_number or '').upper())
     vq = await db.execute(
         select(DriverVehicle).where(DriverVehicle.driver_id == d.id)
@@ -1932,9 +2160,32 @@ async def admin_drivers_edit_submit(
                     db.add(doc)
 
     await db.commit()
-    redirect_url = f"/admin/drivers/{driver_id}/edit?success=Driver+updated+successfully"
+    if phone_changed:
+        if clash_resolution == "reclaimed":
+            success_text = f"Phone updated to {target_phone} (removed empty duplicate {reclaimed_label})."
+            t_title = "Phone Updated & Linked"
+            t_msg = f"Cleared unused {reclaimed_label} and updated login to {target_phone}."
+        elif clash_resolution == "archived":
+            success_text = f"Phone transferred to {target_phone} (previous {reclaimed_label} login archived)."
+            t_title = "Phone Transferred"
+            t_msg = f"Moved {target_phone} from {reclaimed_label} to Driver #{d.id}. Driver can now sign in."
+        else:
+            success_text = f"Driver updated and login phone changed from {old_phone_raw or 'none'} to {target_phone}."
+            t_title = "Phone Number Updated"
+            t_msg = f"Changed {old_phone_raw or 'phone'} to {target_phone}. Driver can now sign in with the new number."
+    else:
+        success_text = "Driver updated successfully"
+        t_title = "Driver Updated"
+        t_msg = f"Saved changes for {user.full_name or 'Driver'} (#{d.id})."
+
+    params = {
+        "success": success_text,
+        "toast_title": t_title,
+        "toast_msg": t_msg,
+    }
     if ret and ret.startswith("/admin/") and not ret.startswith(f"/admin/drivers/{driver_id}/edit"):
-        redirect_url += f"&return_to={urllib.parse.quote(ret)}"
+        params["return_to"] = ret
+    redirect_url = f"/admin/drivers/{driver_id}/edit?{urllib.parse.urlencode(params)}"
     return RedirectResponse(url=redirect_url, status_code=303)
 
 

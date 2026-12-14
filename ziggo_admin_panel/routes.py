@@ -444,6 +444,13 @@ async def require_superadmin_or_admin(request: Request, admin: User = Depends(cu
     return admin
 
 
+def can_see_business_totals(admin: Optional[User]) -> bool:
+    """Totals such as all bookings, completed, cancelled and revenue are for
+    super admins and admins only. Data entry staff work with single records and
+    never see them, the same rule as the Dashboard and the Finance menu."""
+    return admin is not None and (admin.admin_role or "admin") in ("superadmin", "admin")
+
+
 # ---------- Auth ----------
 _FAILED_LOGIN_ATTEMPTS: dict[str, tuple[int, float]] = {}
 _LOCKOUT_DURATION_SECONDS = 900  # 15 minutes lockout duration
@@ -1527,6 +1534,285 @@ async def admin_driver_detail_redirect(
     return RedirectResponse(url=f"/admin/drivers/{driver_id}/edit{query_str}", status_code=303)
 
 
+def _normalize_driver_phone(raw: str) -> str:
+    """Normalize Sri Lankan mobile input (spaces, +94, 94, 9-digit) to 07XXXXXXXX."""
+    cleaned = re.sub(r"[\s\-()]+", "", raw or "")
+    if cleaned.startswith("+94"):
+        cleaned = "0" + cleaned[3:]
+    elif cleaned.startswith("94") and len(cleaned) == 11:
+        cleaned = "0" + cleaned[2:]
+    elif len(cleaned) == 9 and cleaned.isdigit() and cleaned.startswith("7"):
+        cleaned = "0" + cleaned
+    return cleaned
+
+
+def _phone_lookup_variants(raw: str, normalized: str) -> list[str]:
+    """Return all common DB representations of a phone number to avoid duplicate misses."""
+    variants = []
+    for v in (raw.strip(), normalized):
+        if v and v not in variants:
+            variants.append(v)
+    if len(normalized) == 10 and normalized.startswith("0") and normalized.isdigit():
+        for v in ("+94" + normalized[1:], "94" + normalized[1:], normalized[1:]):
+            if v not in variants:
+                variants.append(v)
+    return variants
+
+
+async def _load_driver_edit_extras(db: AsyncSession, d: Driver) -> tuple[list[dict], list]:
+    """Load KYC document cards and deduplicated DriverVehicle list for driver_edit.html."""
+    from app.models import DriverDocument
+
+    docs_by_kind = {}
+    try:
+        dq = await db.execute(
+            select(DriverDocument).where(DriverDocument.driver_id == d.id)
+        )
+        docs_by_kind = {row.document_type: row for row in dq.scalars().all()}
+    except Exception as ex:
+        logger.warning(f"Error loading DriverDocuments: {ex}")
+
+    docs = []
+    for kind, label in [
+        ("nic_front", "NIC Front"),
+        ("nic_back", "NIC Back"),
+        ("license_front", "Driving License Front"),
+        ("license_back", "Driving License Back"),
+        ("insurance", "Insurance"),
+        ("year_license", "Year License"),
+        ("vehicle_front", "Vehicle Photo — Front"),
+        ("vehicle_back", "Vehicle Photo — Back"),
+    ]:
+        row = docs_by_kind.get(kind)
+        up_str = ""
+        if row and row.uploaded_at:
+            up_str = row.uploaded_at.strftime("%Y-%m-%d") if hasattr(row.uploaded_at, "strftime") else str(row.uploaded_at)[:10]
+        docs.append({
+            "kind": kind,
+            "label": label,
+            "id": row.id if row else None,
+            "document_url": row.document_url if row else None,
+            "is_verified": bool(row.is_verified) if row else False,
+            "uploaded_at": up_str,
+        })
+
+    driver_vehicles = []
+    try:
+        vq = await db.execute(
+            select(DriverVehicle).where(DriverVehicle.driver_id == d.id).order_by(DriverVehicle.created_at.asc())
+        )
+        raw_vehicles = list(vq.scalars().all())
+        if not raw_vehicles and d.vehicle_number and d.vehicle_type:
+            try:
+                yr_val = None
+                if d.vehicle_year:
+                    try:
+                        yr_val = int(d.vehicle_year)
+                    except (ValueError, TypeError):
+                        yr_val = None
+                new_v = DriverVehicle(
+                    driver_id=d.id,
+                    vehicle_type=d.vehicle_type,
+                    vehicle_number=(d.vehicle_number or "").strip().upper(),
+                    vehicle_model=d.vehicle_model,
+                    vehicle_color=d.vehicle_color,
+                    vehicle_year=yr_val,
+                    vehicle_photo_url=d.vehicle_photo_url,
+                    is_approved=bool(d.is_approved),
+                    is_active=True,
+                    approved_at=d.approved_at,
+                )
+                db.add(new_v)
+                await db.commit()
+                await db.refresh(new_v)
+                raw_vehicles = [new_v]
+            except Exception as ex:
+                await db.rollback()
+                logger.warning(f"Could not auto-create primary DriverVehicle: {ex}")
+
+        seen_plates = {}
+        unique_vehs = []
+        for veh in raw_vehicles:
+            cp = re.sub(r"[^A-Z0-9]", "", (veh.vehicle_number or "").upper())
+            if not cp:
+                unique_vehs.append(veh)
+                continue
+            if cp in seen_plates:
+                existing = seen_plates[cp]
+                if (not existing.is_approved and veh.is_approved) or (not existing.is_active and veh.is_active) or veh.id > existing.id:
+                    unique_vehs[unique_vehs.index(existing)] = veh
+                    seen_plates[cp] = veh
+            else:
+                seen_plates[cp] = veh
+                unique_vehs.append(veh)
+
+        has_active = False
+        for veh in unique_vehs:
+            if veh.is_active:
+                if has_active:
+                    veh.is_active = False
+                else:
+                    has_active = True
+        driver_vehicles = unique_vehs
+    except Exception as ex:
+        logger.error(f"Error querying DriverVehicle: {ex}")
+        driver_vehicles = []
+
+    return docs, driver_vehicles
+
+
+async def _classify_phone_clash(db: AsyncSession, clash: User, target_phone: str) -> dict:
+    """Classify an existing account holding target_phone into blocked, empty_shell, or has_history."""
+    from app.models import (
+        DriverDocument,
+        ReferralBonus,
+        FoodOrder,
+        Restaurant,
+        MarketOrder,
+        MarketVendor,
+        EventOrder,
+        WalletTransaction,
+        WalletTopupRequest,
+        Complaint,
+        EmergencyAlert,
+        Incident,
+        DriverPayout,
+        DriverWalletGrant,
+        DriverWalletCredit,
+        CorporateMember,
+    )
+
+    clash_driver = (await db.execute(select(Driver).where(Driver.user_id == clash.id))).scalars().first()
+    clash_customer = (await db.execute(select(Customer).where(Customer.user_id == clash.id))).scalars().first()
+
+    owns_rest = (await db.execute(select(Restaurant.id).where(Restaurant.owner_id == clash.id).limit(1))).scalar()
+    owns_mkt = (await db.execute(select(MarketVendor.id).where(MarketVendor.owner_id == clash.id).limit(1))).scalar()
+
+    if clash.role in (UserRole.ADMIN, UserRole.RESTAURANT_OWNER, UserRole.MARKET_OWNER) or owns_rest or owns_mkt:
+        role_label = clash.role.value.replace("_", " ").title()
+        return {
+            "kind": "blocked",
+            "account_label": f"{role_label} #{clash.id}",
+            "summary": f"{target_phone} belongs to {role_label} account '{clash.full_name or 'Unnamed'}' (#{clash.id}) and cannot be reassigned.",
+        }
+
+    if clash_driver and (
+        clash_driver.is_approved
+        or bool((clash_driver.vehicle_number or "").strip())
+        or bool((clash_driver.nic_number or "").strip())
+        or bool((clash_driver.license_number or "").strip())
+    ):
+        status_lbl = "Approved Driver" if clash_driver.is_approved else "Registered Driver"
+        plate = f" • {clash_driver.vehicle_number}" if clash_driver.vehicle_number else ""
+        return {
+            "kind": "blocked",
+            "account_label": f"{status_lbl} #{clash_driver.id}",
+            "summary": f"{target_phone} is already used by {status_lbl} #{clash_driver.id} ({clash.full_name or 'Unnamed'}{plate}).",
+        }
+
+    # Count activity / non-cascading references on the clashing customer or incomplete driver
+    rides = 0
+    orders = 0
+    wallet_items = 0
+    other_refs = 0
+
+    if clash_customer:
+        rides += (await db.execute(select(func.count(Booking.id)).where(Booking.customer_id == clash_customer.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(FoodOrder.id)).where(FoodOrder.customer_id == clash_customer.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(MarketOrder.id)).where(MarketOrder.customer_id == clash_customer.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(EventOrder.id)).where(EventOrder.customer_id == clash_customer.id))).scalar() or 0
+        if (clash_customer.wallet_balance or 0) > 0:
+            wallet_items += 1
+
+    if clash_driver:
+        rides += (await db.execute(select(func.count(Booking.id)).where(Booking.driver_id == clash_driver.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(FoodOrder.id)).where(FoodOrder.driver_id == clash_driver.id))).scalar() or 0
+        orders += (await db.execute(select(func.count(MarketOrder.id)).where(MarketOrder.driver_id == clash_driver.id))).scalar() or 0
+        if (clash_driver.total_earnings or 0) > 0:
+            wallet_items += 1
+        other_refs += (await db.execute(select(func.count(DriverDocument.id)).where(DriverDocument.driver_id == clash_driver.id))).scalar() or 0
+        other_refs += (await db.execute(select(func.count(DriverVehicle.id)).where(DriverVehicle.driver_id == clash_driver.id))).scalar() or 0
+        other_refs += (await db.execute(select(func.count(DriverWalletCredit.id)).where(DriverWalletCredit.driver_id == clash_driver.id))).scalar() or 0
+
+    wallet_items += (await db.execute(select(func.count(WalletTransaction.id)).where(WalletTransaction.user_id == clash.id))).scalar() or 0
+    wallet_items += (await db.execute(select(func.count(WalletTopupRequest.id)).where(or_(WalletTopupRequest.user_id == clash.id, WalletTopupRequest.approved_by_id == clash.id)))).scalar() or 0
+    wallet_items += (await db.execute(select(func.count(DriverPayout.id)).where(DriverPayout.user_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(DriverWalletGrant.id)).where(DriverWalletGrant.created_by_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(Complaint.id)).where(or_(Complaint.user_id == clash.id, Complaint.assigned_to == clash.id)))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(EmergencyAlert.id)).where(or_(EmergencyAlert.user_id == clash.id, EmergencyAlert.acknowledged_by == clash.id)))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(Incident.id)).where(Incident.reported_by_user_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(ReferralBonus.id)).where(or_(ReferralBonus.referrer_user_id == clash.id, ReferralBonus.referred_user_id == clash.id)))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(User.id)).where(User.referred_by_user_id == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(DriverDocument.id)).where(DriverDocument.verified_by == clash.id))).scalar() or 0
+    other_refs += (await db.execute(select(func.count(CorporateMember.id)).where(CorporateMember.user_id == clash.id))).scalar() or 0
+
+    if clash_driver:
+        acct_label = f"Incomplete Driver #{clash_driver.id}"
+    elif clash_customer:
+        acct_label = f"Customer #{clash_customer.id}"
+    else:
+        acct_label = f"User #{clash.id}"
+
+    total_activity = rides + orders + wallet_items + other_refs
+    if total_activity == 0:
+        return {
+            "kind": "empty_shell",
+            "account_label": acct_label,
+            "summary": f"Unused duplicate signup ({acct_label})",
+        }
+
+    parts = []
+    if rides:
+        parts.append(f"{rides} ride{'s' if rides != 1 else ''}")
+    if orders:
+        parts.append(f"{orders} order{'s' if orders != 1 else ''}")
+    if wallet_items:
+        parts.append("wallet activity")
+    if not parts:
+        parts.append("account records")
+    activity_text = ", ".join(parts)
+    name_text = f" '{clash.full_name}'" if clash.full_name else ""
+    return {
+        "kind": "has_history",
+        "phone": target_phone,
+        "account_label": acct_label,
+        "summary": f"{target_phone} is linked to {acct_label}{name_text} ({activity_text}).",
+    }
+
+
+async def _release_phone_from_clash(
+    db: AsyncSession, clash: User, clash_kind: str, target_phone: str
+) -> str:
+    """Free target_phone from a clashing dummy/customer account cleanly without FK errors."""
+    import secrets
+
+    if clash_kind == "empty_shell":
+        try:
+            async with db.begin_nested():
+                await db.delete(clash)
+                await db.flush()
+            return "reclaimed"
+        except Exception as ex:
+            logger.warning(f"Could not delete empty shell User #{clash.id}; archiving instead: {ex}")
+
+    base = f"x{clash.id}_{target_phone}"
+    archived = base[:20]
+    taken = (await db.execute(select(User.id).where(User.phone_number == archived, User.id != clash.id))).scalar()
+    if taken:
+        archived = f"x{clash.id}_{secrets.token_hex(4)}"[:20]
+
+    clash.phone_number = archived
+    clash.is_active = False
+    clash.notification_token = None
+    clash_driver = (await db.execute(select(Driver).where(Driver.user_id == clash.id))).scalars().first()
+    if clash_driver:
+        clash_driver.is_online = False
+        clash_driver.is_approved = False
+        clash_driver.status = DriverStatus.SUSPENDED
+    await db.flush()
+    return "archived"
+
+
 @router.get("/drivers/{driver_id}/edit", response_class=HTMLResponse)
 async def admin_drivers_edit_form(
     driver_id: int,
@@ -1567,114 +1853,7 @@ async def admin_drivers_edit_form(
             if is_incomplete:
                 back_url = "/admin/drivers?status=incomplete"
 
-        # BRD: load uploaded KYC documents so the admin can verify them inline
-        from app.models import DriverDocument
-        docs_by_kind = {}
-        try:
-            dq = await db.execute(
-                select(DriverDocument).where(DriverDocument.driver_id == d.id)
-            )
-            docs_by_kind = {row.document_type: row for row in dq.scalars().all()}
-        except Exception as ex:
-            logger.warning(f"Error loading DriverDocuments: {ex}")
-
-        docs = []
-        for kind, label in [
-            ("nic_front", "NIC Front"),
-            ("nic_back", "NIC Back"),
-            ("license_front", "Driving License Front"),
-            ("license_back", "Driving License Back"),
-            ("insurance", "Insurance"),
-            ("year_license", "Year License"),
-            ("vehicle_front", "Vehicle Photo — Front"),
-            ("vehicle_back", "Vehicle Photo — Back"),
-        ]:
-            row = docs_by_kind.get(kind)
-            up_str = ""
-            if row and row.uploaded_at:
-                if hasattr(row.uploaded_at, "strftime"):
-                    up_str = row.uploaded_at.strftime("%Y-%m-%d")
-                else:
-                    up_str = str(row.uploaded_at)[:10]
-
-            docs.append({
-                "kind": kind,
-                "label": label,
-                "id": row.id if row else None,
-                "document_url": row.document_url if row else None,
-                "is_verified": bool(row.is_verified) if row else False,
-                "uploaded_at": up_str,
-            })
-
-        # BRD: load registered vehicles for multi-vehicle management
-        driver_vehicles = []
-        try:
-            vq = await db.execute(
-                select(DriverVehicle).where(DriverVehicle.driver_id == d.id).order_by(DriverVehicle.created_at.asc())
-            )
-            raw_vehicles = list(vq.scalars().all())
-            if not raw_vehicles and d.vehicle_number and d.vehicle_type:
-                try:
-                    yr_val = None
-                    if d.vehicle_year:
-                        try:
-                            yr_val = int(d.vehicle_year)
-                        except (ValueError, TypeError):
-                            yr_val = None
-
-                    new_v = DriverVehicle(
-                        driver_id=d.id,
-                        vehicle_type=d.vehicle_type,
-                        vehicle_number=(d.vehicle_number or "").strip().upper(),
-                        vehicle_model=d.vehicle_model,
-                        vehicle_color=d.vehicle_color,
-                        vehicle_year=yr_val,
-                        vehicle_photo_url=d.vehicle_photo_url,
-                        is_approved=bool(d.is_approved),
-                        is_active=True,
-                        approved_at=d.approved_at,
-                    )
-                    db.add(new_v)
-                    await db.commit()
-                    await db.refresh(new_v)
-                    raw_vehicles = [new_v]
-                except Exception as ex:
-                    await db.rollback()
-                    logger.warning(f"Could not auto-create primary DriverVehicle: {ex}")
-
-            # Deduplicate by clean plate (alphanumeric uppercase) for display
-            import re
-            seen_plates = {}
-            unique_vehs = []
-            for veh in raw_vehicles:
-                cp = re.sub(r'[^A-Z0-9]', '', (veh.vehicle_number or '').upper())
-                if not cp:
-                    unique_vehs.append(veh)
-                    continue
-                if cp in seen_plates:
-                    existing = seen_plates[cp]
-                    # Prefer approved, or active, or higher ID
-                    if (not existing.is_approved and veh.is_approved) or (not existing.is_active and veh.is_active) or veh.id > existing.id:
-                        idx = unique_vehs.index(existing)
-                        unique_vehs[idx] = veh
-                        seen_plates[cp] = veh
-                else:
-                    seen_plates[cp] = veh
-                    unique_vehs.append(veh)
-
-            # Ensure at most one vehicle shows as active
-            has_active = False
-            for veh in unique_vehs:
-                if veh.is_active:
-                    if has_active:
-                        veh.is_active = False
-                    else:
-                        has_active = True
-
-            driver_vehicles = unique_vehs
-        except Exception as ex:
-            logger.error(f"Error querying DriverVehicle: {ex}")
-            driver_vehicles = []
+        docs, driver_vehicles = await _load_driver_edit_extras(db, d)
 
         from app.models import FareSetting
         cats_q = await db.execute(
@@ -1693,6 +1872,9 @@ async def admin_drivers_edit_form(
                 "vehicles": driver_vehicles,
                 "categories": categories,
                 "error": None,
+                "toast_title": None,
+                "clash_info": None,
+                "form_phone": None,
                 "back_url": back_url,
             },
         )
@@ -1729,6 +1911,7 @@ async def admin_drivers_edit_submit(
     area: str = Form(""),
     is_approved: str = Form(""),
     remove_photo: str = Form(""),
+    reassign_phone: str = Form(""),
     gender: str = Form("auto"),
     return_to: str = Form(""),
     profile_photo: UploadFile | None = File(None),
@@ -1775,7 +1958,18 @@ async def admin_drivers_edit_submit(
     categories = cats_q.scalars().all()
     valid_types = {c.service_type.lower() for c in categories} | {"bike", "tuk", "car", "van", "truck"}
 
-    def _err(msg: str, status: int = 400):
+    raw_phone_input = (phone_number or "").strip()
+    old_phone_raw = (user.phone_number or "").strip() if user and user.phone_number else ""
+    old_phone_norm = _normalize_driver_phone(old_phone_raw)
+    new_phone_norm = _normalize_driver_phone(raw_phone_input)
+
+    async def _err(
+        msg: str,
+        status: int = 400,
+        toast_title: str = "Update Failed",
+        clash_info: Optional[dict] = None,
+    ):
+        docs, driver_vehicles = await _load_driver_edit_extras(db, d)
         return templates.TemplateResponse(
             request, "driver_edit.html",
             {
@@ -1783,26 +1977,60 @@ async def admin_drivers_edit_submit(
                 "active_page": "drivers",
                 "driver": d,
                 "user": user,
-                "documents": [],
+                "documents": docs,
+                "vehicles": driver_vehicles,
                 "categories": categories,
                 "error": msg,
+                "toast_title": toast_title,
+                "clash_info": clash_info,
+                "form_phone": raw_phone_input,
                 "back_url": back_url,
             },
             status_code=status,
         )
 
     if vehicle_type.strip().lower() not in valid_types:
-        return _err("Invalid vehicle type")
+        return await _err("Invalid vehicle type", toast_title="Invalid Vehicle Type")
 
-    # Phone-number uniqueness (excluding this user)
-    if phone_number != user.phone_number:
+    phone_input_changed = (raw_phone_input != old_phone_raw)
+    if phone_input_changed and not (len(new_phone_norm) == 10 and new_phone_norm.isdigit() and new_phone_norm.startswith("0")):
+        return await _err(
+            "Enter a valid 10-digit Sri Lankan mobile number (e.g. 0771234567).",
+            status=400,
+            toast_title="Invalid Phone Number",
+        )
+
+    target_phone = new_phone_norm if (len(new_phone_norm) == 10 and new_phone_norm.isdigit() and new_phone_norm.startswith("0")) else raw_phone_input
+    phone_changed = (target_phone != old_phone_raw)
+    clash_resolution = None
+    reclaimed_label = None
+
+    # Phone-number uniqueness & safe reclaim/transfer (excluding this user)
+    if phone_changed:
+        variants = _phone_lookup_variants(raw_phone_input, target_phone)
         clash = (
             await db.execute(
-                select(User).where(User.phone_number == phone_number, User.id != user.id)
+                select(User).where(User.phone_number.in_(variants), User.id != user.id)
             )
         ).scalars().first()
         if clash:
-            return _err("Phone number already used by another account", status=409)
+            info = await _classify_phone_clash(db, clash, target_phone)
+            if info["kind"] == "blocked":
+                return await _err(
+                    info["summary"],
+                    status=409,
+                    toast_title="Phone Number Conflict",
+                )
+            elif info["kind"] == "has_history" and not reassign_phone:
+                return await _err(
+                    f"{info['summary']} Tick 'Transfer phone number from that account' below and click Save to move {target_phone} to this driver.",
+                    status=409,
+                    toast_title="Confirm Phone Transfer",
+                    clash_info=info,
+                )
+            else:
+                reclaimed_label = info["account_label"]
+                clash_resolution = await _release_phone_from_clash(db, clash, info["kind"], target_phone)
 
     # NIC / License / Vehicle number uniqueness (excluding this driver)
     for field, value, label in [
@@ -1814,7 +2042,11 @@ async def admin_drivers_edit_submit(
             await db.execute(select(Driver).where(field == value, Driver.id != d.id))
         ).scalars().first()
         if clash:
-            return _err(f"{label} already in use by another driver", status=409)
+            return await _err(
+                f"{label} '{value}' is already in use by Driver #{clash.id}.",
+                status=409,
+                toast_title=f"Duplicate {label}",
+            )
 
     # Photo handling: new upload wins; otherwise keep or clear based on remove_photo
     new_photo_url = await _save_uploaded_photo(profile_photo)
@@ -1823,7 +2055,11 @@ async def admin_drivers_edit_submit(
     elif remove_photo:
         user.profile_photo = None
 
-    user.phone_number = phone_number
+    user.phone_number = target_phone
+    if phone_changed:
+        user.notification_token = None
+        if user.role == UserRole.CUSTOMER:
+            user.role = UserRole.DRIVER
     user.full_name = full_name
     user.email = email or None
 
@@ -1843,7 +2079,10 @@ async def admin_drivers_edit_submit(
     approved_now = bool(is_approved)
     if approved_now:
         if not vehicle_number or not nic_number or not license_number or not full_name:
-            return _err("Cannot approve driver: Full Name, NIC, License, and Vehicle Number are required before approval.")
+            return await _err(
+                "Cannot approve driver: Full Name, NIC, License, and Vehicle Number are required before approval.",
+                toast_title="Missing Required Details",
+            )
         if not d.is_approved:
             d.is_approved = True
             d.status = DriverStatus.APPROVED
@@ -1854,7 +2093,6 @@ async def admin_drivers_edit_submit(
         d.status = DriverStatus.SUSPENDED
 
     # Synchronize primary/active DriverVehicle record
-    import re
     norm_v_num = re.sub(r'[^A-Z0-9]', '', (d.vehicle_number or '').upper())
     vq = await db.execute(
         select(DriverVehicle).where(DriverVehicle.driver_id == d.id)
@@ -1931,9 +2169,32 @@ async def admin_drivers_edit_submit(
                     db.add(doc)
 
     await db.commit()
-    redirect_url = f"/admin/drivers/{driver_id}/edit?success=Driver+updated+successfully"
+    if phone_changed:
+        if clash_resolution == "reclaimed":
+            success_text = f"Phone updated to {target_phone} (removed empty duplicate {reclaimed_label})."
+            t_title = "Phone Updated & Linked"
+            t_msg = f"Cleared unused {reclaimed_label} and updated login to {target_phone}."
+        elif clash_resolution == "archived":
+            success_text = f"Phone transferred to {target_phone} (previous {reclaimed_label} login archived)."
+            t_title = "Phone Transferred"
+            t_msg = f"Moved {target_phone} from {reclaimed_label} to Driver #{d.id}. Driver can now sign in."
+        else:
+            success_text = f"Driver updated and login phone changed from {old_phone_raw or 'none'} to {target_phone}."
+            t_title = "Phone Number Updated"
+            t_msg = f"Changed {old_phone_raw or 'phone'} to {target_phone}. Driver can now sign in with the new number."
+    else:
+        success_text = "Driver updated successfully"
+        t_title = "Driver Updated"
+        t_msg = f"Saved changes for {user.full_name or 'Driver'} (#{d.id})."
+
+    params = {
+        "success": success_text,
+        "toast_title": t_title,
+        "toast_msg": t_msg,
+    }
     if ret and ret.startswith("/admin/") and not ret.startswith(f"/admin/drivers/{driver_id}/edit"):
-        redirect_url += f"&return_to={urllib.parse.quote(ret)}"
+        params["return_to"] = ret
+    redirect_url = f"/admin/drivers/{driver_id}/edit?{urllib.parse.urlencode(params)}"
     return RedirectResponse(url=redirect_url, status_code=303)
 
 
@@ -2647,10 +2908,11 @@ async def admin_bookings(
     status: str = "all",
     lady: str = "",
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    admin: User = Depends(current_admin),
 ):
     from sqlalchemy import and_
 
+    show_totals = can_see_business_totals(admin)
     limit = 50
     lady = "1" if lady == "1" else ""
     offset = (page - 1) * limit
@@ -2701,20 +2963,23 @@ async def admin_bookings(
     )
     active_bookings = active_q.scalars().all()
 
-    # KPI summary stats (calculated based on date filters)
-    stats_q = await db.execute(
-        select(
-            func.count(Booking.id),
-            func.count(Booking.id).filter(Booking.status == BookingStatus.COMPLETED),
-            func.count(Booking.id).filter(Booking.status == BookingStatus.CANCELLED),
-            func.coalesce(func.sum(Booking.final_amount).filter(Booking.status == BookingStatus.COMPLETED), 0),
-            func.count(Booking.id).filter(Booking.customer_rating.is_not(None)),
-            func.coalesce(func.avg(Booking.customer_rating).filter(Booking.customer_rating.is_not(None)), 0),
-            func.count(Booking.id).filter(Booking.lady_driver_requested == True),  # noqa: E712
+    # KPI summary stats (calculated based on date filters). Not worked out for
+    # data entry staff, who don't see the KPI cards (can_see_business_totals).
+    stat_total = stat_completed = stat_cancelled = stat_revenue = stat_rated = stat_avg_rating = stat_lady = 0
+    if show_totals:
+        stats_q = await db.execute(
+            select(
+                func.count(Booking.id),
+                func.count(Booking.id).filter(Booking.status == BookingStatus.COMPLETED),
+                func.count(Booking.id).filter(Booking.status == BookingStatus.CANCELLED),
+                func.coalesce(func.sum(Booking.final_amount).filter(Booking.status == BookingStatus.COMPLETED), 0),
+                func.count(Booking.id).filter(Booking.customer_rating.is_not(None)),
+                func.coalesce(func.avg(Booking.customer_rating).filter(Booking.customer_rating.is_not(None)), 0),
+                func.count(Booking.id).filter(Booking.lady_driver_requested == True),  # noqa: E712
+            )
+            .where(and_(*base_where))
         )
-        .where(and_(*base_where))
-    )
-    stat_total, stat_completed, stat_cancelled, stat_revenue, stat_rated, stat_avg_rating, stat_lady = stats_q.one()
+        stat_total, stat_completed, stat_cancelled, stat_revenue, stat_rated, stat_avg_rating, stat_lady = stats_q.one()
 
     # Table query conditions (base + optional status filter)
     table_where = list(base_where)
@@ -2810,6 +3075,7 @@ async def admin_bookings(
             "end_date": end,
             "status": status,
             "lady": lady,
+            "show_totals": show_totals,
             "stat_lady": stat_lady or 0,
             "stat_total": stat_total,
             "stat_completed": stat_completed,
@@ -2825,10 +3091,12 @@ async def admin_bookings(
 @router.get("/bookings/feed")
 async def admin_bookings_feed(
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    admin: User = Depends(current_admin),
 ):
     """Real-time JSON feed for the live tracking and bookings page.
     Enables seamless in-place DOM & map updates without full page reloads.
+    `stats` carries the totals only for super admins and admins
+    (can_see_business_totals); data entry staff get `active_count` alone.
     """
     active_statuses = [
         BookingStatus.SEARCHING,
@@ -2863,15 +3131,23 @@ async def admin_bookings_feed(
     )
     recent_bookings = recent_q.scalars().all()
 
-    kpi_q = await db.execute(
-        select(
-            func.count(Booking.id),
-            func.count(Booking.id).filter(Booking.status == BookingStatus.COMPLETED),
-            func.count(Booking.id).filter(Booking.status == BookingStatus.CANCELLED),
-            func.coalesce(func.sum(Booking.final_amount).filter(Booking.status == BookingStatus.COMPLETED), 0),
-        ).where(Booking.is_flash == False, Booking.is_courier == False)
-    )
-    total, completed, cancelled, revenue = kpi_q.one()
+    stats = {"active_count": len(active_bookings)}
+    if can_see_business_totals(admin):
+        kpi_q = await db.execute(
+            select(
+                func.count(Booking.id),
+                func.count(Booking.id).filter(Booking.status == BookingStatus.COMPLETED),
+                func.count(Booking.id).filter(Booking.status == BookingStatus.CANCELLED),
+                func.coalesce(func.sum(Booking.final_amount).filter(Booking.status == BookingStatus.COMPLETED), 0),
+            ).where(Booking.is_flash == False, Booking.is_courier == False)
+        )
+        total, completed, cancelled, revenue = kpi_q.one()
+        stats.update({
+            "total": total or 0,
+            "completed": completed or 0,
+            "cancelled": cancelled or 0,
+            "revenue": float(revenue or 0),
+        })
 
     def _fmt_booking(b):
         return {
@@ -2914,13 +3190,7 @@ async def admin_bookings_feed(
         "online_drivers": [],
         "online_drivers_count": 0,
         "recent_bookings": [_fmt_booking(b) for b in recent_bookings],
-        "stats": {
-            "total": total or 0,
-            "completed": completed or 0,
-            "cancelled": cancelled or 0,
-            "revenue": float(revenue or 0),
-            "active_count": len(active_bookings),
-        },
+        "stats": stats,
     }
 
 
@@ -5171,6 +5441,77 @@ async def admin_services_toggle(
 
 
 # ---------- Vehicles ----------
+def _vehicles_filter_conditions(status: str = "", category: str = "", search: str = "") -> list:
+    """Build SQLAlchemy WHERE conditions shared by the vehicles list and export routes."""
+    from sqlalchemy import or_, and_
+
+    conditions = []
+    if status:
+        st = status.strip().lower()
+        if st in ("approved", "verified"):
+            conditions.append(DriverVehicle.is_approved == True)
+        elif st == "pending":
+            conditions.append(
+                and_(
+                    DriverVehicle.is_approved == False,
+                    or_(DriverVehicle.rejection_reason.is_(None), DriverVehicle.rejection_reason == ""),
+                )
+            )
+        elif st == "rejected":
+            conditions.append(
+                and_(
+                    DriverVehicle.rejection_reason.isnot(None),
+                    DriverVehicle.rejection_reason != "",
+                    DriverVehicle.is_approved == False,
+                )
+            )
+        elif st == "suspended":
+            conditions.append(Driver.status == DriverStatus.SUSPENDED)
+
+    if category and category.strip():
+        conditions.append(DriverVehicle.vehicle_type == category.strip().lower())
+
+    if search and search.strip():
+        s = f"%{search.strip()}%"
+        conditions.append(
+            or_(
+                DriverVehicle.vehicle_number.ilike(s),
+                DriverVehicle.vehicle_model.ilike(s),
+                DriverVehicle.vehicle_color.ilike(s),
+                DriverVehicle.vehicle_type.ilike(s),
+                User.full_name.ilike(s),
+                User.phone_number.ilike(s),
+                User.email.ilike(s),
+            )
+        )
+
+    return conditions
+
+
+def _vehicle_status_label(v: DriverVehicle, drv: Optional[Driver]) -> str:
+    """Return the display verification status label matching vehicles.html."""
+    if v.is_approved:
+        return "Verified"
+    if v.rejection_reason:
+        return "Rejected"
+    if drv and drv.status == DriverStatus.SUSPENDED:
+        return "Suspended"
+    return "Pending"
+
+
+def _safe_spreadsheet_cell(val, allow_leading_plus: bool = False) -> str:
+    """Neutralize formula-injection prefixes before writing text to CSV/Excel."""
+    if val is None:
+        return ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    prefixes = ("=", "-", "@", "\t", "\r") if allow_leading_plus else ("=", "+", "-", "@", "\t", "\r")
+    if s.lstrip().startswith(prefixes):
+        return "'" + s
+    return s
+
+
 @router.get("/vehicles", response_class=HTMLResponse)
 async def admin_vehicles(
     request: Request,
@@ -5243,46 +5584,7 @@ async def admin_vehicles(
         .outerjoin(User, Driver.user_id == User.id)
     )
 
-    conditions = []
-    if status:
-        st = status.strip().lower()
-        if st in ("approved", "verified"):
-            conditions.append(DriverVehicle.is_approved == True)
-        elif st == "pending":
-            conditions.append(
-                and_(
-                    DriverVehicle.is_approved == False,
-                    or_(DriverVehicle.rejection_reason.is_(None), DriverVehicle.rejection_reason == ""),
-                )
-            )
-        elif st == "rejected":
-            conditions.append(
-                and_(
-                    DriverVehicle.rejection_reason.isnot(None),
-                    DriverVehicle.rejection_reason != "",
-                    DriverVehicle.is_approved == False,
-                )
-            )
-        elif st == "suspended":
-            conditions.append(Driver.status == DriverStatus.SUSPENDED)
-
-    if category:
-        conditions.append(DriverVehicle.vehicle_type == category.strip().lower())
-
-    if search.strip():
-        s = f"%{search.strip()}%"
-        conditions.append(
-            or_(
-                DriverVehicle.vehicle_number.ilike(s),
-                DriverVehicle.vehicle_model.ilike(s),
-                DriverVehicle.vehicle_color.ilike(s),
-                DriverVehicle.vehicle_type.ilike(s),
-                User.full_name.ilike(s),
-                User.phone_number.ilike(s),
-                User.email.ilike(s),
-            )
-        )
-
+    conditions = _vehicles_filter_conditions(status=status, category=category, search=search)
     if conditions:
         q = q.where(and_(*conditions))
         count_q = count_q.where(and_(*conditions))
@@ -5343,6 +5645,255 @@ async def admin_vehicles(
             "end_idx": end_idx,
             "page_range": page_range,
         },
+    )
+
+
+@router.get("/vehicles/export")
+async def admin_vehicles_export(
+    format: str = "xlsx",
+    status: str = "",
+    category: str = "",
+    search: str = "",
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(current_admin),
+):
+    """Export the vehicle management list (respecting active filters) as Excel (.xlsx) or CSV."""
+    import csv
+    import io
+    import re
+    from fastapi.responses import StreamingResponse
+    from sqlalchemy import and_
+    from app.models import FareSetting
+
+    fmt = (format or "xlsx").strip().lower()
+    q = (
+        select(DriverVehicle)
+        .join(Driver, DriverVehicle.driver_id == Driver.id)
+        .outerjoin(User, Driver.user_id == User.id)
+        .options(selectinload(DriverVehicle.driver).selectinload(Driver.user))
+        .order_by(DriverVehicle.id.desc())
+    )
+    conditions = _vehicles_filter_conditions(status=status, category=category, search=search)
+    if conditions:
+        q = q.where(and_(*conditions))
+
+    vehicles = (await db.execute(q)).scalars().all()
+
+    cat_rows = (await db.execute(select(FareSetting.service_type, FareSetting.display_name))).all()
+    cat_names = {
+        stype: (dname or stype.title())
+        for stype, dname in cat_rows
+        if stype
+    }
+
+    now_colombo = datetime.now(COLOMBO_TZ)
+    safe_status = re.sub(r"[^a-z0-9_-]", "", (status or "").strip().lower())
+    safe_cat = re.sub(r"[^a-z0-9_-]", "", (category or "").strip().lower())
+    name_parts = ["ziggo-vehicles"]
+    if safe_status:
+        name_parts.append(safe_status)
+    if safe_cat:
+        name_parts.append(safe_cat)
+    name_parts.append(now_colombo.strftime("%Y%m%d_%H%M"))
+    filename_base = "-".join(name_parts)
+
+    headers = [
+        "Vehicle ID",
+        "Vehicle Model",
+        "Category",
+        "Reg No.",
+        "Year",
+        "Color",
+        "Active Vehicle",
+        "Verification Status",
+        "Rejection Reason",
+        "Owner Name",
+        "Phone",
+        "Email",
+        "Driver ID",
+        "Area",
+        "CR Doc",
+        "Insurance Doc",
+        "Revenue License",
+        "Approved At",
+        "Added At",
+    ]
+
+    def _category_label(vtype: Optional[str]) -> str:
+        if not vtype:
+            return "—"
+        return cat_names.get(vtype) or cat_names.get(vtype.lower()) or vtype.replace("_", " ").title()
+
+    def _row_values(v: DriverVehicle) -> list:
+        drv = v.driver
+        usr = drv.user if drv else None
+        owner_name = (usr.full_name if usr and usr.full_name else (f"Driver #{drv.id}" if drv else "—"))
+        return [
+            v.id,
+            v.vehicle_model or "—",
+            _category_label(v.vehicle_type),
+            v.vehicle_number or "—",
+            v.vehicle_year if v.vehicle_year is not None else "—",
+            v.vehicle_color.title() if v.vehicle_color else "—",
+            "Yes" if v.is_active else "No",
+            _vehicle_status_label(v, drv),
+            v.rejection_reason or "",
+            owner_name,
+            usr.phone_number if (usr and usr.phone_number) else "—",
+            usr.email if (usr and usr.email) else "",
+            drv.id if drv else "",
+            drv.area if (drv and drv.area) else "",
+            "Uploaded" if v.registration_doc_url else "Missing",
+            "Uploaded" if v.insurance_doc_url else "Missing",
+            "Uploaded" if v.revenue_license_doc_url else "Missing",
+            format_colombo_dt(v.approved_at) if v.approved_at else "",
+            format_colombo_dt(v.created_at) if v.created_at else "",
+        ]
+
+    if fmt == "csv":
+        buf = io.StringIO()
+        buf.write("\ufeff")
+        writer = csv.writer(buf)
+        writer.writerow(headers)
+        for v in vehicles:
+            row = _row_values(v)
+            writer.writerow([
+                val if isinstance(val, int) else _safe_spreadsheet_cell(val)
+                for val in row
+            ])
+        buf.seek(0)
+        return StreamingResponse(
+            iter([buf.getvalue().encode("utf-8")]),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename_base}.csv"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
+
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Vehicles Report"
+
+    header_font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
+    header_fill = PatternFill("solid", fgColor="1E3A8A")
+    center_align = Alignment(horizontal="center", vertical="center")
+    left_align = Alignment(horizontal="left", vertical="center")
+    thin = Side(style="thin", color="CBD5E1")
+    thin_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    last_col_letter = get_column_letter(len(headers))
+    ws.merge_cells(f"A1:{last_col_letter}1")
+    title_cell = ws["A1"]
+    title_cell.value = "Ziggo Vehicle Management Report"
+    title_cell.font = Font(name="Calibri", bold=True, size=14, color="1E3A8A")
+    title_cell.alignment = center_align
+    ws.row_dimensions[1].height = 28
+
+    filter_parts = [
+        f"Generated: {now_colombo.strftime('%d %b %Y %I:%M %p')}",
+        f"Total Vehicles: {len(vehicles)}",
+    ]
+    if status and status.strip():
+        filter_parts.append(f"Status: {status.strip().title()}")
+    if category and category.strip():
+        filter_parts.append(f"Category: {_category_label(category.strip())}")
+    if search and search.strip():
+        filter_parts.append(f"Search: {_safe_spreadsheet_cell(search.strip())}")
+
+    ws.merge_cells(f"A2:{last_col_letter}2")
+    subtitle_cell = ws["A2"]
+    subtitle_cell.value = "  |  ".join(filter_parts)
+    subtitle_cell.font = Font(name="Calibri", italic=True, size=10, color="64748B")
+    subtitle_cell.alignment = center_align
+    ws.row_dimensions[2].height = 18
+
+    for col_idx, header in enumerate(headers, start=1):
+        cell = ws.cell(row=3, column=col_idx, value=header)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = thin_border
+    ws.row_dimensions[3].height = 24
+
+    status_fonts = {
+        "Verified": Font(name="Calibri", bold=True, size=10, color="059669"),
+        "Pending": Font(name="Calibri", bold=True, size=10, color="D97706"),
+        "Rejected": Font(name="Calibri", bold=True, size=10, color="DC2626"),
+        "Suspended": Font(name="Calibri", bold=True, size=10, color="DC2626"),
+    }
+    even_fill = PatternFill("solid", fgColor="FFFFFF")
+    odd_fill = PatternFill("solid", fgColor="F8FAFC")
+    centered_cols = {1, 5, 7, 8, 13, 15, 16, 17}
+    text_code_cols = {4, 11}  # Reg No. and Phone (preserve leading zeros)
+
+    for row_idx, v in enumerate(vehicles, start=4):
+        row_data = _row_values(v)
+        fill = even_fill if row_idx % 2 == 0 else odd_fill
+        for col_idx, val in enumerate(row_data, start=1):
+            is_phone_plus = col_idx == 11 and isinstance(val, str) and bool(re.fullmatch(r"\+\d[\d\s-]*", val.strip()))
+            if isinstance(val, int):
+                cell = ws.cell(row=row_idx, column=col_idx, value=val)
+            else:
+                safe_val = _safe_spreadsheet_cell(val, allow_leading_plus=is_phone_plus)
+                cell = ws.cell(row=row_idx, column=col_idx, value=safe_val)
+                cell.data_type = "s"
+            cell.border = thin_border
+            cell.fill = fill
+            cell.font = status_fonts.get(val, Font(name="Calibri", size=10)) if col_idx == 8 else Font(name="Calibri", size=10)
+            cell.alignment = center_align if col_idx in centered_cols else left_align
+            if col_idx in text_code_cols:
+                cell.number_format = "@"
+        ws.row_dimensions[row_idx].height = 20
+
+    for col_idx in range(1, len(headers) + 1):
+        col_letter = get_column_letter(col_idx)
+        max_len = len(headers[col_idx - 1])
+        for row_idx in range(4, len(vehicles) + 4):
+            cell_val = ws.cell(row=row_idx, column=col_idx).value
+            if cell_val is not None:
+                max_len = max(max_len, len(str(cell_val)))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 11), 40)
+
+    ws.freeze_panes = "A4"
+    last_data_row = max(3, len(vehicles) + 3)
+    ws.auto_filter.ref = f"A3:{last_col_letter}{last_data_row}"
+
+    buf_xlsx = io.BytesIO()
+    wb.save(buf_xlsx)
+    buf_xlsx.seek(0)
+    return StreamingResponse(
+        buf_xlsx,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename_base}.xlsx"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/vehicles/export/excel")
+async def admin_vehicles_export_excel(
+    status: str = "",
+    category: str = "",
+    search: str = "",
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(current_admin),
+):
+    """Alias for exporting the vehicle list as Excel (.xlsx)."""
+    return await admin_vehicles_export(
+        format="xlsx",
+        status=status,
+        category=category,
+        search=search,
+        db=db,
+        _=admin,
     )
 
 

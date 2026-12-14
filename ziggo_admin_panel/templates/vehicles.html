@@ -80,6 +80,12 @@
             <i class="fas fa-filter text-xs"></i> Filter
         </button>
         <a href="/admin/vehicles" class="px-4 py-2 text-sm border border-ziggo-line rounded-xl font-bold text-ziggo-muted hover:bg-gray-50 transition h-[38px] flex items-center">Clear Filter</a>
+        <a id="exportVehiclesExcelBtn"
+           href="/admin/vehicles/export?format=xlsx&status={{ (filter_status or '')|urlencode }}&category={{ (filter_category or '')|urlencode }}&search={{ (filter_search or search or '')|urlencode }}"
+           class="ml-auto px-4 py-2 text-sm bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm transition flex items-center gap-2 h-[38px]"
+           title="Export vehicles report to Excel (.xlsx)">
+            <i class="fas fa-file-excel text-xs"></i> Export Excel
+        </a>
     </form>
 
     <!-- Table -->
@@ -364,5 +370,24 @@ function closeModal() {
 document.getElementById('vehicleModal').addEventListener('click', function(e) {
     if (e.target === this) closeModal();
 });
+
+(function() {
+    const form = document.querySelector('form[action="/admin/vehicles"]');
+    const btn = document.getElementById('exportVehiclesExcelBtn');
+    if (!form || !btn) return;
+    function syncExportHref() {
+        const params = new URLSearchParams();
+        params.set('format', 'xlsx');
+        const statusEl = form.querySelector('[name="status"]');
+        const catEl = form.querySelector('[name="category"]');
+        const searchEl = form.querySelector('[name="search"]');
+        params.set('status', statusEl ? statusEl.value : '');
+        params.set('category', catEl ? catEl.value : '');
+        params.set('search', searchEl ? searchEl.value : '');
+        btn.href = '/admin/vehicles/export?' + params.toString();
+    }
+    form.addEventListener('input', syncExportHref);
+    form.addEventListener('change', syncExportHref);
+})();
 </script>
 {% endblock %}

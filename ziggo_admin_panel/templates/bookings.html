@@ -73,7 +73,8 @@
 {% set active_bookings = active_bookings if active_bookings is defined else (bookings | selectattr('status.value', 'in', active_statuses) | list) %}
 
 <div class="space-y-6 mb-6">
-    <!-- KPI Summary Grid -->
+    <!-- KPI Summary Grid: super admins and admins only (routes.can_see_business_totals) -->
+    {% if show_totals %}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-5 flex items-center gap-4">
             <div class="w-14 h-14 rounded-2xl bg-blue-100 text-ziggo flex items-center justify-center text-2xl flex-shrink-0">
@@ -122,6 +123,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
     <!-- Filter Form -->
     <form method="GET" action="/admin/bookings" class="bg-white rounded-xl border border-ziggo-line shadow-soft-sm p-4 flex flex-wrap items-end gap-3">

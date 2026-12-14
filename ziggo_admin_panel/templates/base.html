@@ -1052,10 +1052,17 @@
         }
 
         // Beautiful floating Toast notification
+        function escToast(s) {
+          return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]);
+          });
+        }
         function showToast(opt) {
-          if (!toastContainer) return;
+          var tc = toastContainer || document.getElementById('ziLiveToastContainer');
+          if (!tc) return;
+          toastContainer = tc;
           var t = document.createElement('div');
-          t.className = 'zi-toast zi-toast-' + (opt.type || 'default');
+          t.className = 'zi-toast zi-toast-' + escToast(opt.type || 'default');
 
           var iconClass = 'fa-circle-info';
           if (opt.icon) iconClass = opt.icon;
@@ -1064,13 +1071,13 @@
           else if (opt.type === 'booking-create') iconClass = 'fa-route';
           else if (opt.type === 'driver-join') iconClass = 'fa-id-card';
 
-          var linkHtml = opt.url ? ' <a href="' + opt.url + '" class="underline font-bold hover:text-ziggo ml-1">View</a>' : '';
+          var linkHtml = opt.url ? ' <a href="' + escToast(opt.url) + '" class="underline font-bold hover:text-ziggo ml-1">View</a>' : '';
 
           t.innerHTML = 
-            '<div class="zi-toast-icon"><i class="fas ' + iconClass + '"></i></div>' +
+            '<div class="zi-toast-icon"><i class="fas ' + escToast(iconClass) + '"></i></div>' +
             '<div class="flex-1 min-w-0 pr-1">' +
-              '<p class="text-xs font-black text-ziggo-ink leading-tight">' + opt.title + '</p>' +
-              '<p class="text-[11px] text-slate-600 font-medium mt-0.5 leading-snug">' + opt.message + linkHtml + '</p>' +
+              '<p class="text-xs font-black text-ziggo-ink leading-tight">' + escToast(opt.title) + '</p>' +
+              '<p class="text-[11px] text-slate-600 font-medium mt-0.5 leading-snug">' + escToast(opt.message) + linkHtml + '</p>' +
             '</div>' +
             '<button type="button" class="text-slate-400 hover:text-slate-700 transition text-xs -mt-1 -mr-1 p-1"><i class="fas fa-times"></i></button>';
 
@@ -1079,15 +1086,15 @@
             setTimeout(function () { t.remove(); }, 260);
           });
 
-          toastContainer.appendChild(t);
+          tc.appendChild(t);
 
-          // Auto remove after 5.5s
+          // Auto remove after 6s
           setTimeout(function () {
             if (t.parentNode) {
               t.classList.add('zi-toast-hiding');
               setTimeout(function () { t.remove(); }, 260);
             }
-          }, 5500);
+          }, 6000);
         }
         window.showToast = showToast;
 
