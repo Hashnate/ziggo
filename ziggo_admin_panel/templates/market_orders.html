@@ -1,0 +1,351 @@
+{% extends "base.html" %}
+
+{% block title %}Market Orders | Ziggo Admin{% endblock %}
+{% block page_title %}Market Orders{% endblock %}
+
+{% block head %}
+<style>
+    .fo-live-dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #10B981; box-shadow: 0 0 0 0 rgba(16,185,129,0.7);
+        animation: foPulse 1.5s ease-out infinite;
+    }
+    @keyframes foPulse {
+        0%   { box-shadow: 0 0 0 0 rgba(16,185,129,0.7); }
+        70%  { box-shadow: 0 0 0 10px rgba(16,185,129,0); }
+        100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+    }
+    .fo-tabs { background: white; border-radius: 12px; border: 1px solid #EEF1F6; padding: 4px; display: inline-flex; gap: 2px; flex-wrap: wrap; }
+    .fo-tabs button { padding: 6px 12px; font-weight: 800; font-size: 12px; border-radius: 9px; color: #475569; }
+    .fo-tabs button.active { background: #1E3A8A; color: white; }
+    .fo-stage { cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+    .fo-stage:hover { transform: translateY(-1px); }
+    .fo-stage.selected { border-color: #1E3A8A !important; box-shadow: 0 0 0 2px rgba(30,58,138,0.15); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+
+    <div class="flex items-center justify-between flex-wrap gap-3">
+        <p class="text-sm text-ziggo-muted font-semibold max-w-2xl">
+            Every order the Market stores receive, from the moment it is placed until it is delivered. Orders that sit too long at one step are flagged.
+        </p>
+        <div class="flex items-center gap-2">
+            <span class="fo-live-dot" id="liveDot"></span>
+            <span class="text-xs font-black text-emerald-600 uppercase tracking-wider" id="liveLabel">Live</span>
+            <span class="text-xs text-ziggo-muted font-bold">· Updated <span id="updatedAt">--:--:--</span></span>
+            <button type="button" onclick="loadFeed()" class="ml-1 px-3 py-1.5 rounded-xl border border-ziggo-line bg-white hover:bg-slate-50 text-xs font-bold text-ziggo-ink">
+                <i class="fas fa-arrows-rotate text-gray-500"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <!-- Where active orders are now. Click a card to show only that step. -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="stageCards">
+        <div class="fo-stage bg-white rounded-2xl border-2 border-red-200 shadow-soft-sm p-3" data-stage="attention" title="Orders at one step longer than they should be">
+            <p class="text-2xl font-black text-red-600 leading-none" id="cnt-attention">–</p>
+            <p class="text-[11px] font-black text-red-600 uppercase tracking-wider mt-1.5"><i class="fas fa-triangle-exclamation"></i> Needs attention</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="store" title="Flagged after {{ flag_after.store }}. Market orders are not cancelled automatically, so call the store.">
+            <p class="text-2xl font-black text-amber-600 leading-none" id="cnt-store">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">Waiting for store</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="packing" title="Flagged after {{ flag_after.packing }}">
+            <p class="text-2xl font-black text-blue-600 leading-none" id="cnt-packing">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">Being packed</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="no_rider" title="Ready at the store, no rider has accepted. Flagged after {{ flag_after.no_rider }}">
+            <p class="text-2xl font-black text-red-600 leading-none" id="cnt-no_rider">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">Finding a rider</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="to_store" title="Flagged after {{ flag_after.to_store }} from when the order was ready">
+            <p class="text-2xl font-black text-indigo-600 leading-none" id="cnt-to_store">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">Rider going to store</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="store_delivers" title="Ready, and the store delivers it itself. Flagged after {{ flag_after.store_delivers }}">
+            <p class="text-2xl font-black text-violet-600 leading-none" id="cnt-store_delivers">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">Store to deliver it</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="delivering" title="Flagged after {{ flag_after.delivering }}">
+            <p class="text-2xl font-black text-emerald-600 leading-none" id="cnt-delivering">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">On the way</p>
+        </div>
+        <div class="fo-stage bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3" data-stage="pickup" title="Self-pickup orders. Flagged after {{ flag_after.pickup }}">
+            <p class="text-2xl font-black text-slate-600 leading-none" id="cnt-pickup">–</p>
+            <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mt-1.5">Ready for pickup</p>
+        </div>
+    </div>
+
+    {% if show_totals %}
+    <!-- Super admins and admins only (routes.can_see_business_totals) -->
+    <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-4 flex items-center gap-6 flex-wrap">
+        <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Today</span>
+        <span class="text-sm font-bold text-ziggo-ink"><span class="text-lg font-black text-ziggo" id="tReceived">–</span> received</span>
+        <span class="text-sm font-bold text-ziggo-ink"><span class="text-lg font-black text-emerald-600" id="tDelivered">–</span> delivered</span>
+        <span class="text-sm font-bold text-ziggo-ink" title="Total of the orders delivered today">Rs.<span class="text-lg font-black" id="tSales">–</span> Market sales</span>
+        <span class="text-sm font-bold text-ziggo-ink" title="Placed today and cancelled"><span class="text-lg font-black text-red-600" id="tCancelled">–</span> cancelled</span>
+    </div>
+    {% endif %}
+
+    <!-- Filters -->
+    <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-3 flex-wrap">
+        <div class="fo-tabs" id="viewTabs">
+            <button type="button" data-view="active">Active</button>
+            <button type="button" data-view="attention">Needs attention</button>
+            <button type="button" data-view="delivered">Delivered</button>
+            <button type="button" data-view="cancelled">Cancelled</button>
+            <button type="button" data-view="all">All</button>
+        </div>
+        <select id="fStore" class="px-3 py-2 rounded-xl border border-ziggo-line text-sm font-semibold max-w-[180px]">
+            <option value="">All stores</option>
+            {% for v in stores %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}
+        </select>
+        <input type="text" id="fSearch" placeholder="Order no., customer, rider, phone…"
+               class="px-3 py-2 rounded-xl border border-ziggo-line text-sm w-48 focus:outline-none focus:border-ziggo">
+        <label class="text-xs font-bold text-ziggo-muted flex items-center gap-1" title="Placed from">
+            <input type="date" id="fFrom" class="px-2 py-1.5 rounded-lg border border-ziggo-line text-xs w-[124px]"></label>
+        <span class="text-xs font-bold text-ziggo-muted">to</span>
+        <label class="text-xs font-bold text-ziggo-muted flex items-center gap-1" title="Placed until">
+            <input type="date" id="fTo" class="px-2 py-1.5 rounded-lg border border-ziggo-line text-xs w-[124px]"></label>
+        <button type="button" id="fReset" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-black text-slate-700">
+            <i class="fas fa-undo"></i> Reset
+        </button>
+    </div>
+
+    <!-- Orders -->
+    <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm overflow-hidden">
+        <div class="px-5 py-3 border-b border-ziggo-line flex items-center justify-between">
+            <h3 class="text-sm font-black text-ziggo-ink" id="listTitle">Active orders</h3>
+            <span class="text-xs font-bold text-ziggo-muted" id="listCount"></span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-ziggo-muted">
+                    <tr>
+                        <th class="text-left px-4 py-2.5 font-black">Order</th>
+                        <th class="text-left px-4 py-2.5 font-black">Placed</th>
+                        <th class="text-left px-4 py-2.5 font-black">Store</th>
+                        <th class="text-left px-4 py-2.5 font-black">Customer</th>
+                        <th class="text-left px-4 py-2.5 font-black">Rider</th>
+                        <th class="text-right px-4 py-2.5 font-black">Amount</th>
+                        <th class="text-left px-4 py-2.5 font-black">Where it is</th>
+                    </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+            </table>
+        </div>
+        <div id="emptyState" class="hidden p-12 text-center">
+            <i class="fas fa-basket-shopping text-3xl text-ziggo-faint mb-3"></i>
+            <p class="text-ziggo-muted font-bold" id="emptyText">No orders.</p>
+        </div>
+        <div id="pager" class="hidden px-5 py-3 border-t border-ziggo-line flex items-center justify-between text-xs font-bold text-ziggo-muted">
+            <span id="pagerText"></span>
+            <div class="flex gap-2">
+                <button type="button" id="prevPage" class="px-3 py-1.5 rounded-lg border border-ziggo-line bg-white hover:bg-slate-50 disabled:opacity-40">Previous</button>
+                <button type="button" id="nextPage" class="px-3 py-1.5 rounded-lg border border-ziggo-line bg-white hover:bg-slate-50 disabled:opacity-40">Next</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const STAGE_STYLE = {
+        store:          'bg-amber-100 text-amber-700',
+        packing:        'bg-blue-100 text-blue-700',
+        no_rider:       'bg-red-100 text-red-700',
+        to_store:       'bg-indigo-100 text-indigo-700',
+        store_delivers: 'bg-violet-100 text-violet-700',
+        delivering:     'bg-emerald-100 text-emerald-700',
+        pickup:         'bg-slate-200 text-slate-700',
+        delivered:      'bg-green-100 text-green-700',
+        cancelled:      'bg-red-50 text-red-600',
+    };
+    const VIEW_TITLES = {
+        active: 'Active orders', attention: 'Orders that need attention',
+        delivered: 'Delivered orders', cancelled: 'Cancelled orders', all: 'All orders',
+    };
+    const STAGE_TITLES = {
+        store: 'Waiting for store', packing: 'Being packed', no_rider: 'Finding a rider', to_store: 'Rider going to store',
+        store_delivers: 'Store to deliver it', delivering: 'On the way', pickup: 'Ready for pickup',
+    };
+
+    const params = new URLSearchParams(location.search);
+    const state = {
+        view: params.get('view') || 'active',
+        stage: params.get('stage') || '',
+        vendor_id: params.get('vendor_id') || '',
+        q: params.get('q') || '',
+        date_from: params.get('date_from') || '',
+        date_to: params.get('date_to') || '',
+        page: parseInt(params.get('page') || '1', 10) || 1,
+    };
+    let lastRows = [];
+
+    function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function placed(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        const today = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Colombo' });
+        const day = d.toLocaleDateString('en-GB', { timeZone: 'Asia/Colombo' });
+        const time = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', hour12: false });
+        if (day === today) return time;
+        return d.toLocaleDateString('en-GB', { timeZone: 'Asia/Colombo', day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + time;
+    }
+
+    function syncControls() {
+        document.querySelectorAll('#viewTabs button').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+        document.querySelectorAll('.fo-stage').forEach(c => c.classList.toggle('selected',
+            (c.dataset.stage === 'attention' && state.view === 'attention') ||
+            (state.view === 'active' && c.dataset.stage === state.stage)));
+        document.getElementById('fStore').value = state.vendor_id;
+        document.getElementById('fSearch').value = state.q;
+        document.getElementById('fFrom').value = state.date_from;
+        document.getElementById('fTo').value = state.date_to;
+    }
+
+    function queryString(forFeed) {
+        const p = new URLSearchParams();
+        for (const k of ['view', 'vendor_id', 'q', 'date_from', 'date_to']) if (state[k]) p.set(k, state[k]);
+        if (!forFeed && state.stage) p.set('stage', state.stage);
+        if (state.page > 1) p.set('page', state.page);
+        return p.toString();
+    }
+
+    function renderRows() {
+        const tbody = document.getElementById('rows');
+        let rows = lastRows;
+        if (state.view === 'active' && state.stage) rows = rows.filter(r => r.stage === state.stage);
+        document.getElementById('emptyState').classList.toggle('hidden', rows.length > 0);
+        if (!rows.length) {
+            document.getElementById('emptyText').textContent =
+                state.view === 'attention' ? 'Nothing needs attention right now.' :
+                state.view === 'active' ? 'No Market orders in progress. Choose All to see earlier orders.' : 'No orders match.';
+        }
+        tbody.innerHTML = rows.map(r => {
+            const st = STAGE_STYLE[r.stage] || 'bg-gray-100 text-gray-600';
+            const rider = r.rider ? esc(r.rider.name)
+                : (r.self_pickup ? '<span class="text-ziggo-faint">Self pickup</span>'
+                   : r.store_delivers ? '<span class="text-ziggo-faint">Store delivers</span>'
+                   : (r.stage === 'no_rider' ? '<span class="text-red-600 font-bold">None yet</span>' : '<span class="text-ziggo-faint">–</span>'));
+            let where = `<span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${st}">${esc(r.stage_label)}</span>`;
+            if (r.alert) {
+                where += `<p class="text-[11px] font-bold text-red-600 mt-1"><i class="fas fa-triangle-exclamation"></i> ${esc(r.alert)}</p>`;
+            } else if (r.waiting) {
+                where += `<p class="text-[11px] font-bold text-ziggo-muted mt-1">${esc(r.waiting)} at this step</p>`;
+            } else if (r.cancel_reason) {
+                where += `<p class="text-[11px] font-semibold text-ziggo-muted mt-1 truncate max-w-[260px]" title="${esc(r.cancel_reason)}">${esc(r.cancel_reason)}</p>`;
+            }
+            return `<tr class="border-t border-ziggo-line hover:bg-slate-50 cursor-pointer ${r.alert ? 'bg-red-50/40' : ''}" onclick="location.href='${r.url}'">
+                <td class="px-4 py-3"><a href="${r.url}" class="text-xs font-black text-ziggo bg-ziggo-soft px-2.5 py-1 rounded-lg">${esc(r.ref)}</a>
+                    <p class="text-[11px] text-ziggo-faint font-bold mt-1">${r.items} item${r.items === 1 ? '' : 's'}${r.self_pickup ? ' · pickup' : ''}</p></td>
+                <td class="px-4 py-3 text-xs font-bold text-ziggo-ink whitespace-nowrap">${esc(placed(r.created_at))}</td>
+                <td class="px-4 py-3 text-sm font-bold text-ziggo-ink">${r.store ? esc(r.store.name) : '<span class="text-ziggo-faint">Deleted store</span>'}
+                    ${r.store && r.store.phone ? `<p class="text-[11px] text-ziggo-muted font-semibold">${esc(r.store.phone)}</p>` : ''}</td>
+                <td class="px-4 py-3 text-sm text-ziggo-ink">${esc(r.customer)}
+                    ${r.customer_phone && r.customer_phone !== r.customer ? `<p class="text-[11px] text-ziggo-muted font-semibold">${esc(r.customer_phone)}</p>` : ''}</td>
+                <td class="px-4 py-3 text-sm text-ziggo-ink">${rider}</td>
+                <td class="px-4 py-3 text-right whitespace-nowrap"><span class="text-sm font-black text-ziggo-ink">Rs.${fmtNum(r.amount)}</span>
+                    <p class="text-[10px] text-ziggo-faint font-bold uppercase">${esc(r.payment)}${r.paid ? ' · ' + esc(r.paid) : ''}</p></td>
+                <td class="px-4 py-3">${where}</td>
+            </tr>`;
+        }).join('');
+        let title = VIEW_TITLES[state.view] || 'Orders';
+        if (state.view === 'active' && state.stage) title += ' · ' + STAGE_TITLES[state.stage];
+        document.getElementById('listTitle').textContent = title;
+    }
+
+    function render(j) {
+        const c = j.counts || {};
+        for (const k of ['attention', 'store', 'packing', 'no_rider', 'to_store', 'store_delivers', 'delivering', 'pickup']) {
+            const el = document.getElementById('cnt-' + k);
+            if (el) el.textContent = fmtNum(c[k] || 0);
+        }
+        if (j.totals) {
+            document.getElementById('tReceived').textContent = fmtNum(j.totals.received_today);
+            document.getElementById('tDelivered').textContent = fmtNum(j.totals.delivered_today);
+            document.getElementById('tSales').textContent = fmtNum(j.totals.sales_today);
+            document.getElementById('tCancelled').textContent = fmtNum(j.totals.cancelled_today);
+        }
+        lastRows = j.rows || [];
+        renderRows();
+        const paged = j.view !== 'active' && j.view !== 'attention';
+        document.getElementById('listCount').textContent = fmtNum(j.total) + ' order' + (j.total === 1 ? '' : 's');
+        document.getElementById('pager').classList.toggle('hidden', !paged || j.pages <= 1);
+        document.getElementById('pagerText').textContent = `Page ${j.page} of ${j.pages}`;
+        document.getElementById('prevPage').disabled = j.page <= 1;
+        document.getElementById('nextPage').disabled = j.page >= j.pages;
+        document.getElementById('updatedAt').textContent =
+            new Date(j.server_time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour12: false });
+    }
+
+    function setLive(ok) {
+        document.getElementById('liveDot').style.background = ok ? '#10B981' : '#F59E0B';
+        document.getElementById('liveDot').style.animation = ok ? '' : 'none';
+        const l = document.getElementById('liveLabel');
+        l.textContent = ok ? 'Live' : 'Retrying…';
+        l.classList.toggle('text-emerald-600', ok);
+        l.classList.toggle('text-amber-600', !ok);
+    }
+
+    let loading = false;
+    async function loadFeed() {
+        if (loading) return;
+        loading = true;
+        try {
+            const r = await fetch('/admin/market-orders/feed?' + queryString(true));
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            render(await r.json());
+            setLive(true);
+        } catch (e) {
+            console.error('market orders feed failed', e);
+            setLive(false);
+        } finally {
+            loading = false;
+        }
+    }
+    window.loadFeed = loadFeed;
+
+    let searchTimer = null;
+    function changed(resetPage = true) {
+        // Keep a search typed just before another filter was clicked.
+        clearTimeout(searchTimer);
+        state.q = document.getElementById('fSearch').value.trim();
+        if (resetPage) state.page = 1;
+        history.replaceState(null, '', location.pathname + (queryString(false) ? '?' + queryString(false) : ''));
+        syncControls();
+        loadFeed();
+    }
+
+    document.querySelectorAll('#viewTabs button').forEach(b => b.addEventListener('click', () => {
+        state.view = b.dataset.view; state.stage = ''; changed();
+    }));
+    document.querySelectorAll('.fo-stage').forEach(c => c.addEventListener('click', () => {
+        if (c.dataset.stage === 'attention') { state.view = 'attention'; state.stage = ''; }
+        else { state.view = 'active'; state.stage = state.stage === c.dataset.stage ? '' : c.dataset.stage; }
+        changed();
+    }));
+    document.getElementById('fStore').addEventListener('change', e => { state.vendor_id = e.target.value; changed(); });
+    document.getElementById('fSearch').addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(changed, 350);
+    });
+    document.getElementById('fFrom').addEventListener('change', e => { state.date_from = e.target.value; changed(); });
+    document.getElementById('fTo').addEventListener('change', e => { state.date_to = e.target.value; changed(); });
+    document.getElementById('fReset').addEventListener('click', () => {
+        document.getElementById('fSearch').value = '';
+        Object.assign(state, { view: 'active', stage: '', vendor_id: '', q: '', date_from: '', date_to: '', page: 1 });
+        changed();
+    });
+    document.getElementById('prevPage').addEventListener('click', () => { state.page = Math.max(1, state.page - 1); changed(false); });
+    document.getElementById('nextPage').addEventListener('click', () => { state.page += 1; changed(false); });
+
+    syncControls();
+    loadFeed();
+    setInterval(() => { if (!document.hidden) loadFeed(); }, 15000);
+})();
+</script>
+{% endblock %}

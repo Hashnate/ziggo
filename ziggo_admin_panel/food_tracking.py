@@ -613,15 +613,15 @@ async def driver_jobs(db: AsyncSession) -> dict[int, dict]:
         jobs[drv_id] = {"kind": kind, "ref": ref, "status": st.value, "label": st.value.replace("_", " ").title(),
                         "url": "/admin/bookings" if kind == "ride" else "/admin/flash"}
     mq = await db.execute(
-        select(MarketOrder.driver_id, MarketOrder.order_ref, MarketOrder.status)
+        select(MarketOrder.driver_id, MarketOrder.id, MarketOrder.order_ref, MarketOrder.status)
         .where(
             MarketOrder.driver_id.is_not(None),
             MarketOrder.status.not_in((MarketOrderStatus.DELIVERED, MarketOrderStatus.CANCELLED)),
         )
     )
-    for drv_id, ref, st in mq.all():
+    for drv_id, oid, ref, st in mq.all():
         jobs[drv_id] = {"kind": "mart", "ref": ref, "status": st.value,
-                        "label": st.value.replace("_", " ").title(), "url": None}
+                        "label": st.value.replace("_", " ").title(), "url": f"/admin/market-orders/{oid}"}
     fq = await db.execute(
         select(FoodOrder.driver_id, FoodOrder.id, FoodOrder.order_ref, FoodOrder.status, Restaurant.name)
         .outerjoin(Restaurant, Restaurant.id == FoodOrder.restaurant_id)

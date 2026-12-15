@@ -180,7 +180,7 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
     ))).one()
     commission = (0, 0) if not show_totals else await _merchant_commission(
         db, MarketOrder, MarketOrder.vendor, _market_split, MarketOrderStatus.DELIVERED, today, period)
-    rows.append(_row("mart", "Mart", "fa-store", "/admin/market", live,
+    rows.append(_row("mart", "Mart", "fa-store", "/admin/market-orders", live,
                      f"{waiting} waiting for the store" if waiting else "", bool(waiting),
                      totals, commission, show_totals))
 
@@ -259,7 +259,7 @@ async def _attention(db: AsyncSession, now, show_totals: bool, food_attention: i
          select(func.count(Booking.id)).where(
              Booking.status == B.SEARCHING,
              or_(Booking.scheduled_at.is_(None), Booking.scheduled_at <= now))),
-        ("mart", "Mart orders waiting for the store", "/admin/market", "warning",
+        ("mart", "Mart orders waiting for the store", "/admin/market-orders?stage=store", "warning",
          select(func.count(MarketOrder.id)).where(MarketOrder.status == MarketOrderStatus.PENDING)),
         ("incidents", "Incidents drivers reported in the last hour", "/admin/incidents", "warning",
          select(func.count(Incident.id)).where(
