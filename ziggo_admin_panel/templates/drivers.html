@@ -271,13 +271,23 @@
 
                     {% if status and status != 'all' and status != 'incomplete' and status != 'all_with_draft' %}
                     <div class="border-t border-gray-100 my-1"></div>
-                    <!-- Option 4: Current Filtered View -->
-                    <a href="/admin/drivers/export?status={{ status }}{% if search %}&search={{ search }}{% endif %}{% if gender and gender != 'all' %}&gender={{ gender }}{% endif %}" class="flex items-start gap-3 px-4 py-2.5 hover:bg-purple-50/70 transition group text-left">
+                    <!-- Option 5: Current Filtered View (Excel, then CSV) -->
+                    {% set filter_qs = 'status=' ~ (status|urlencode) ~ ('&search=' ~ (search|urlencode) if search else '') ~ ('&gender=' ~ (gender|urlencode) if gender and gender != 'all' else '') %}
+                    <a href="/admin/drivers/export?{{ filter_qs }}&format=xlsx" class="flex items-start gap-3 px-4 py-2.5 hover:bg-green-50/70 transition group text-left">
+                        <div class="w-8 h-8 rounded-lg bg-green-100 text-green-700 flex items-center justify-center shrink-0 mt-0.5 group-hover:bg-green-600 group-hover:text-white transition">
+                            <i class="fas fa-file-excel text-xs"></i>
+                        </div>
+                        <div>
+                            <div class="text-sm font-bold text-gray-800 group-hover:text-green-700">Current Filter ({{ status|capitalize }}) as Excel</div>
+                            <div class="text-xs text-gray-500">Active filtered view in styled Excel sheet</div>
+                        </div>
+                    </a>
+                    <a href="/admin/drivers/export?{{ filter_qs }}" class="flex items-start gap-3 px-4 py-2.5 hover:bg-purple-50/70 transition group text-left">
                         <div class="w-8 h-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 mt-0.5 group-hover:bg-purple-600 group-hover:text-white transition">
                             <i class="fas fa-filter text-xs"></i>
                         </div>
                         <div>
-                            <div class="text-sm font-bold text-gray-800 group-hover:text-purple-700">Current Filter ({{ status|capitalize }})</div>
+                            <div class="text-sm font-bold text-gray-800 group-hover:text-purple-700">Current Filter ({{ status|capitalize }}) as CSV</div>
                             <div class="text-xs text-gray-500">Export active filtered view</div>
                         </div>
                     </a>

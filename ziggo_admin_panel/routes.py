@@ -937,6 +937,29 @@ async def admin_drivers(
 
 
 
+async def _driver_trip_counts(db: AsyncSession) -> tuple[dict[int, int], dict[int, int]]:
+    """Completed rides and completed food/market deliveries, per driver id.
+
+    Counted from the orders themselves, as Finance > Drivers does. Don't use
+    ``User.total_rides`` for a driver: it only goes up for the customer of a trip.
+    """
+    from app.models import FoodOrder, FoodOrderStatus, MarketOrder, MarketOrderStatus
+
+    async def _count(model, done_status) -> dict[int, int]:
+        rows = await db.execute(
+            select(model.driver_id, func.count(model.id))
+            .where(model.driver_id.isnot(None), model.status == done_status)
+            .group_by(model.driver_id)
+        )
+        return dict(rows.all())
+
+    rides = await _count(Booking, BookingStatus.COMPLETED)
+    deliveries = await _count(FoodOrder, FoodOrderStatus.DELIVERED)
+    for driver_id, n in (await _count(MarketOrder, MarketOrderStatus.DELIVERED)).items():
+        deliveries[driver_id] = deliveries.get(driver_id, 0) + n
+    return rides, deliveries
+
+
 @router.get("/drivers/export")
 async def admin_drivers_export(
     status: str = "all",
@@ -1033,10 +1056,12 @@ async def admin_drivers_export(
             if dtype:
                 docs_by_driver[did].add(dtype)
 
+    rides_by_driver, deliveries_by_driver = await _driver_trip_counts(db)
+
     headers = [
         "ID", "Name", "Phone", "Email", "NIC", "Area", "License", "Vehicle Type", "Vehicle No",
         "Model", "Color", "Year", "Status", "Completion %", "Completed Fields", "Completed Docs",
-        "Missing Items", "Online", "Rating", "Total Rides",
+        "Missing Items", "Online", "Rating", "Total Rides", "Deliveries",
         "Total Earnings (Rs.)", "Joined Date", "Gender", "Female Passengers Only",
     ]
 
@@ -1100,7 +1125,8 @@ async def admin_drivers_export(
                 ", ".join(comp["missing_items"]),
                 "Yes" if d.is_online else "No",
                 float(u.rating or 0) if u else 0,
-                int(u.total_rides or 0) if u else 0,
+                rides_by_driver.get(d.id, 0),
+                deliveries_by_driver.get(d.id, 0),
                 float(d.total_earnings or 0),
                 joined_str,
                 gender_label(u) if u else "Not set",
@@ -1109,6 +1135,11 @@ async def admin_drivers_export(
             fill = PatternFill("solid", fgColor="FFFFFF") if row_idx % 2 == 0 else PatternFill("solid", fgColor="F8F9FA")
             for col_idx, val in enumerate(row_data, start=1):
                 cell = ws.cell(row=row_idx, column=col_idx, value=val)
+                if isinstance(val, str):
+                    # Keep text as text: a name starting with "=" must not become a
+                    # formula, and phone/NIC/"8/8" must survive editing in Excel.
+                    cell.data_type = "s"
+                    cell.number_format = "@"
                 cell.border = thin_border
                 cell.fill = fill
                 cell.alignment = left_align
@@ -1179,7 +1210,8 @@ async def admin_drivers_export(
             _csv_cell(", ".join(comp["missing_items"])),
             "Yes" if d.is_online else "No",
             (u.rating if u and u.rating is not None else 0),
-            (u.total_rides if u and u.total_rides is not None else 0),
+            rides_by_driver.get(d.id, 0),
+            deliveries_by_driver.get(d.id, 0),
             float(d.total_earnings or 0),
             joined_str,
             gender_label(u) if u else "Not set",
