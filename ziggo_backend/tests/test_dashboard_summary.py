@@ -90,8 +90,9 @@ async def _people(db):
     rider = Driver(user_id=du.id, nic_number="990080000V", license_number="LICDS001", vehicle_type="bike",
                    vehicle_number="DS-0001", status=DriverStatus.APPROVED, is_approved=True, is_online=True,
                    driver_type="delivery")
-    restaurant = Restaurant(name="Dash Test Kitchen", owner_id=None, is_active=True, is_open=True)
-    vendor = MarketVendor(name="Dash Test Store", is_active=True)
+    restaurant = Restaurant(name="Dash Test Kitchen", owner_id=None, is_active=True, is_open=True,
+                            commission_percentage=Decimal("10"))
+    vendor = MarketVendor(name="Dash Test Store", is_active=True, commission_percentage=Decimal("5"))
     event = Event(name="Dash Test Concert", starts_at=datetime.now(timezone.utc) + timedelta(days=5))
     db.add_all([customer, rider, restaurant, vendor, event])
     await db.flush()
@@ -107,10 +108,10 @@ def _booking(p, n, status, *, flash=False, courier=False, rental=False, amount=N
     )
 
 
-def _food(p, n, status, amount=900, **extra):
+def _food(p, n, status, amount=900, delivery_fee=Decimal("0"), **extra):
     return FoodOrder(
         order_ref=f"{REF}F{n:03d}", customer_id=p.customer.id, restaurant_id=p.restaurant.id, status=status,
-        total_amount=Decimal(str(amount)), delivery_fee=Decimal("0"), final_amount=Decimal(str(amount)),
+        total_amount=Decimal(str(amount)), delivery_fee=delivery_fee, final_amount=Decimal(str(amount)),
         payment_method="cash", payment_status="pending", **extra,
     )
 
@@ -134,26 +135,27 @@ async def test_every_service_is_counted(world):
     p = await _people(db)
     now = datetime.now(timezone.utc)
     db.add_all([
-        _booking(p, 1, BookingStatus.COMPLETED, amount=1000, completed_at=now),
-        _booking(p, 2, BookingStatus.CANCELLED, cancelled_at=now),
+        _booking(p, 1, BookingStatus.COMPLETED, amount=1000, completed_at=now, platform_fee=Decimal("80")),
+        _booking(p, 2, BookingStatus.CANCELLED, cancelled_at=now, platform_fee=Decimal("99")),
         _booking(p, 3, BookingStatus.SEARCHING),
         _booking(p, 4, BookingStatus.SEARCHING, scheduled_at=now + timedelta(hours=2)),
-        _booking(p, 5, BookingStatus.COMPLETED, rental=True, amount=5000,
+        _booking(p, 5, BookingStatus.COMPLETED, rental=True, amount=5000, platform_fee=Decimal("400"),
                  booked_at=now - timedelta(days=3), completed_at=now - timedelta(days=3)),
-        _booking(p, 6, BookingStatus.COMPLETED, flash=True, amount=400, completed_at=now),
+        _booking(p, 6, BookingStatus.COMPLETED, flash=True, amount=400, completed_at=now, platform_fee=Decimal("60")),
         _booking(p, 7, BookingStatus.STARTED, courier=True),
         _booking(p, 8, BookingStatus.COMPLETED, amount=700,
                  booked_at=now - timedelta(days=10), completed_at=now - timedelta(days=10)),
-        _food(p, 1, FoodOrderStatus.DELIVERED, delivered_at=now),
+        _food(p, 1, FoodOrderStatus.DELIVERED, delivered_at=now, delivery_fee=Decimal("100")),
         _food(p, 2, FoodOrderStatus.READY_FOR_PICKUP, created_at=now - timedelta(minutes=30),
               ready_at=now - timedelta(minutes=25)),
         _food(p, 3, FoodOrderStatus.CANCELLED, cancelled_at=now, cancelled_by="system"),
         MarketOrder(order_ref=f"{REF}M001", customer_id=p.customer.id, vendor_id=p.vendor.id,
                     status=MarketOrderStatus.PENDING, final_amount=Decimal("300")),
         MarketOrder(order_ref=f"{REF}M002", customer_id=p.customer.id, vendor_id=p.vendor.id,
-                    status=MarketOrderStatus.DELIVERED, final_amount=Decimal("2000"), delivered_at=now),
+                    status=MarketOrderStatus.DELIVERED, final_amount=Decimal("2000"),
+                    delivery_fee=Decimal("200"), delivered_at=now),
         EventOrder(order_ref=f"{REF}E001", customer_id=p.customer.id, event_id=p.event.id,
-                   status=EventOrderStatus.CONFIRMED, total_amount=Decimal("1500")),
+                   status=EventOrderStatus.CONFIRMED, total_amount=Decimal("1500"), convenience_fee=Decimal("15")),
         EventOrder(order_ref=f"{REF}E002", customer_id=p.customer.id, event_id=p.event.id,
                    status=EventOrderStatus.PENDING, total_amount=Decimal("1500")),
         WalletTransaction(user_id=p.cu.id, amount=Decimal("500"), reference_id="GOLD"),
@@ -201,6 +203,19 @@ async def test_every_service_is_counted(world):
     assert after["totals"]["today_sales"] - before["totals"]["today_sales"] == 1000 + 400 + 900 + 2000 + 1500 + 500
     assert after["live_total"] - before["live_total"] == 1 + 1 + 1 + 1  # ride, courier, food, Mart
 
+    # Commission follows the Finance rules: the trip's platform fee, the merchant's rate
+    # on the items plus 20% of the delivery fee, the ticket booking fee, all of Gold.
+    assert _delta(before, after, "rides", "today_commission") == pytest.approx(80)
+    assert _delta(before, after, "rentals", "today_commission") == 0
+    assert _delta(before, after, "rentals", "period_commission") == pytest.approx(400)
+    assert _delta(before, after, "flash", "today_commission") == pytest.approx(60)
+    assert _delta(before, after, "food", "today_commission") == pytest.approx(800 * 0.10 + 100 * 0.20)
+    assert _delta(before, after, "mart", "today_commission") == pytest.approx(1800 * 0.05 + 200 * 0.20)
+    assert _delta(before, after, "events", "today_commission") == pytest.approx(15)
+    assert _delta(before, after, "gold", "today_commission") == pytest.approx(500)
+    assert after["totals"]["today_commission"] - before["totals"]["today_commission"] == pytest.approx(
+        80 + 60 + 100 + 130 + 15 + 500)
+
     # Chart: today's bar gained the same sales, split by service; the rental sits 3 days back.
     def series(s, key):
         return next(d for d in s["chart"]["datasets"] if d["key"] == key)["data"]
@@ -247,7 +262,7 @@ async def test_days_are_sri_lanka_days(world):
 async def test_data_entry_gets_no_totals(world):
     s = await build_summary(world.db, 7, False)
     assert "chart" not in s and "totals" not in s
-    assert all("today_sales" not in r and "period_done" not in r for r in s["services"])
+    assert all("today_sales" not in r and "period_done" not in r and "today_commission" not in r for r in s["services"])
     assert _attention(s, "topups") is None
     assert _attention(s, "sos") is not None
     full = await build_summary(world.db, 7, True)
@@ -291,7 +306,8 @@ async def test_dashboard_page(world):
     html = r.text
     for text in ("Every service", "Flash parcels", "Courier", "Rentals", "Food", "Mart", "Event tickets",
                  "Gold membership", "Needs attention", "Food orders stuck at a step", "Sales by service",
-                 'id="salesChartData"', "Sales today", "Cancel rate", "Wallet top-ups to approve"):
+                 'id="salesChartData"', "Sales today", "Cancel rate", "Commission",
+                 "Wallet top-ups to approve"):
         assert text in html, text
 
     r30 = await _get(_admin_app("admin"), "/admin/dashboard?days=30")
@@ -303,6 +319,6 @@ async def test_dashboard_page(world):
     assert de.status_code == 200
     for text in ("Every service", "Food orders stuck at a step", "Needs attention", "Drivers online"):
         assert text in de.text, text
-    for text in ("Sales by service", 'id="salesChartData"', "Sales today", "Cancel rate", "Finance Detail",
+    for text in ("Sales by service", 'id="salesChartData"', "Sales today", "Cancel rate", "Commission", "Finance Detail",
                  "Wallet top-ups to approve", "chart.js"):
         assert text not in de.text, text

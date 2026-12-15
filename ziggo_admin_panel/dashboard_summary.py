@@ -6,7 +6,11 @@ build_summary() gives the /admin/dashboard page:
   people     customers, drivers, restaurants and stores
   chart      daily sales per service for the stacked chart
 
-Completed/cancelled counts and sales are only filled in when show_totals
+Commission is Ziggo's share, worked out as on the Finance pages (finance_service):
+the platform fee on trips, the merchant's commission plus the cut of the delivery
+fee on food and Mart, the booking fee on event tickets, and all of a Gold payment.
+
+Completed/cancelled counts, sales and commission are only filled in when show_totals
 (routes.can_see_business_totals: super admins and admins, never data entry).
 
 Days are Sri Lanka calendar days. An order counts on the day it finished:
@@ -17,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import Date, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.models import (
     Booking,
@@ -40,6 +45,8 @@ from app.models import (
     WalletTopupRequest,
     WalletTransaction,
 )
+
+from app.services.finance_service import _food_split, _market_split
 
 from .food_tracking import ACTIVE as FOOD_ACTIVE, order_stage
 
@@ -85,7 +92,23 @@ def _period_cols(count_col, amount_col, done, done_at, cancelled, cancelled_at, 
     )
 
 
-def _row(key, name, icon, url, live, note, alert, totals, show_totals) -> dict:
+def _fee_cols(fee_col, done, done_at, today, period):
+    """today commission, period commission, where an order stores Ziggo's fee."""
+    return tuple(func.coalesce(func.sum(fee_col).filter(done, done_at >= since), 0) for since in (today, period))
+
+
+async def _merchant_commission(db: AsyncSession, model, merchant, split, done_status, today, period):
+    """The same pair for food and Mart, where it comes from the merchant's rate."""
+    done_at = func.coalesce(model.delivered_at, model.created_at)
+    rows = (await db.execute(
+        select(model, done_at >= today).options(joinedload(merchant))
+        .where(model.status == done_status, done_at >= period)
+    )).all()
+    cuts = [(split(o)[1], is_today) for o, is_today in rows]
+    return sum(c for c, is_today in cuts if is_today), sum(c for c, _ in cuts)
+
+
+def _row(key, name, icon, url, live, note, alert, totals, commission, show_totals) -> dict:
     row = {"key": key, "name": name, "icon": icon, "url": url,
            "live": live, "live_note": note, "live_alert": alert}
     if show_totals:
@@ -95,6 +118,7 @@ def _row(key, name, icon, url, live, note, alert, totals, show_totals) -> dict:
             "today_done": td, "today_cancelled": tc, "today_sales": float(ts or 0),
             "period_done": pd, "period_cancelled": pc, "period_sales": float(ps or 0),
             "cancel_rate": round(100 * pc / finished) if pc is not None and finished else None,
+            "today_commission": float(commission[0] or 0), "period_commission": float(commission[1] or 0),
         })
     return row
 
@@ -103,8 +127,8 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
     rows = []
     b_done = Booking.status == B.COMPLETED
     b_cancel = Booking.status == B.CANCELLED
-    b_cols = _period_cols(Booking.id, Booking.final_amount,
-                          b_done, func.coalesce(Booking.completed_at, Booking.booked_at),
+    b_done_at = func.coalesce(Booking.completed_at, Booking.booked_at)
+    b_cols = _period_cols(Booking.id, Booking.final_amount, b_done, b_done_at,
                           b_cancel, func.coalesce(Booking.cancelled_at, Booking.booked_at), today, period)
     # A scheduled booking waits as SEARCHING until its time; it isn't late yet.
     due = or_(Booking.scheduled_at.is_(None), Booking.scheduled_at <= now)
@@ -114,11 +138,12 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
         ("flash", "Flash parcels", "fa-bolt", "/admin/flash", FLASH),
         ("courier", "Courier", "fa-box", "/admin/courier", COURIER),
     ):
-        searching, scheduled, on_trip, *totals = (await db.execute(
+        searching, scheduled, on_trip, fee_today, fee_period, *totals = (await db.execute(
             select(
                 func.count(Booking.id).filter(Booking.status == B.SEARCHING, due),
                 func.count(Booking.id).filter(Booking.status == B.SEARCHING, ~due),
                 func.count(Booking.id).filter(Booking.status.in_((B.ACCEPTED, B.ARRIVED, B.STARTED))),
+                *_fee_cols(Booking.platform_fee, b_done, b_done_at, today, period),
                 *b_cols,
             ).where(*where)
         )).one()
@@ -128,7 +153,7 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
             (scheduled, f"{scheduled} scheduled"),
         ) if n]
         rows.append(_row(key, name, icon, url, searching + on_trip, " · ".join(note), bool(searching),
-                         totals, show_totals))
+                         totals, (fee_today, fee_period), show_totals))
 
     f_done = FoodOrder.status == FoodOrderStatus.DELIVERED
     f_cancel = FoodOrder.status == FoodOrderStatus.CANCELLED
@@ -138,9 +163,11 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
                       f_done, func.coalesce(FoodOrder.delivered_at, FoodOrder.created_at),
                       f_cancel, func.coalesce(FoodOrder.cancelled_at, FoodOrder.created_at), today, period),
     ))).one()
+    commission = (0, 0) if not show_totals else await _merchant_commission(
+        db, FoodOrder, FoodOrder.restaurant, _food_split, FoodOrderStatus.DELIVERED, today, period)
     rows.append(_row("food", "Food", "fa-utensils", "/admin/food-orders", live,
                      f"{food_attention} need attention" if food_attention else "", bool(food_attention),
-                     totals, show_totals))
+                     totals, commission, show_totals))
 
     m_done = MarketOrder.status == MarketOrderStatus.DELIVERED
     m_cancel = MarketOrder.status == MarketOrderStatus.CANCELLED
@@ -151,14 +178,17 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
                       m_done, func.coalesce(MarketOrder.delivered_at, MarketOrder.created_at),
                       m_cancel, MarketOrder.created_at, today, period),
     ))).one()
+    commission = (0, 0) if not show_totals else await _merchant_commission(
+        db, MarketOrder, MarketOrder.vendor, _market_split, MarketOrderStatus.DELIVERED, today, period)
     rows.append(_row("mart", "Mart", "fa-store", "/admin/market", live,
                      f"{waiting} waiting for the store" if waiting else "", bool(waiting),
-                     totals, show_totals))
+                     totals, commission, show_totals))
 
     e_ok = EventOrder.status == EventOrderStatus.CONFIRMED
     e_cancel = EventOrder.status == EventOrderStatus.CANCELLED
-    unpaid, *totals = (await db.execute(select(
+    unpaid, fee_today, fee_period, *totals = (await db.execute(select(
         func.count(EventOrder.id).filter(EventOrder.status == EventOrderStatus.PENDING),
+        *_fee_cols(EventOrder.convenience_fee, e_ok, EventOrder.created_at, today, period),
         *_period_cols(EventOrder.id, EventOrder.total_amount,
                       e_ok, EventOrder.created_at, e_cancel, EventOrder.created_at, today, period),
     ))).one()
@@ -168,7 +198,7 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
         (upcoming, f"{upcoming} upcoming event{'s' if upcoming != 1 else ''}"),
     ) if n]
     rows.append(_row("events", "Event tickets", "fa-ticket-alt", "/admin/events", None,
-                     " · ".join(note), False, totals, show_totals))
+                     " · ".join(note), False, totals, (fee_today, fee_period), show_totals))
 
     gold = WalletTransaction.reference_id == "GOLD"
     td, ts, pd, ps = (await db.execute(select(
@@ -178,7 +208,7 @@ async def _services(db: AsyncSession, now, today, period, show_totals: bool, foo
         func.coalesce(func.sum(WalletTransaction.amount).filter(gold, WalletTransaction.created_at >= period), 0),
     ))).one()
     rows.append(_row("gold", "Gold membership", "fa-crown", "/admin/finance", None, "", False,
-                     (td, None, ts, pd, None, ps), show_totals))
+                     (td, None, ts, pd, None, ps), (ts, ps), show_totals))
     return rows
 
 
@@ -316,7 +346,8 @@ async def build_summary(db: AsyncSession, days: int, show_totals: bool, now: dat
     if show_totals:
         totals = {
             k: sum(r[k] or 0 for r in services)
-            for k in ("today_done", "today_cancelled", "today_sales", "period_done", "period_cancelled", "period_sales")
+            for k in ("today_done", "today_cancelled", "today_sales", "today_commission",
+                      "period_done", "period_cancelled", "period_sales", "period_commission")
         }
         finished = totals["period_done"] + totals["period_cancelled"]
         totals["cancel_rate"] = round(100 * totals["period_cancelled"] / finished) if finished else None

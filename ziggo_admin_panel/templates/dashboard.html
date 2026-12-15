@@ -9,8 +9,8 @@
 <style>
     /* Compact, wrapping cells for the dashboard tables (base.html styles long list tables). */
     table.dash-table thead th { position: static !important; background: transparent !important; box-shadow: none !important;
-        padding: 6px 8px !important; font-size: 10.5px !important; white-space: nowrap; }
-    table.dash-table tbody td { padding: 8px 8px !important; font-size: 13px !important; }
+        padding: 6px 7px !important; font-size: 10.5px !important; white-space: nowrap; }
+    table.dash-table tbody td { padding: 8px 7px !important; font-size: 13px !important; }
     table.dash-table tbody td.dash-name { white-space: normal !important; min-width: 170px; }
     table.dash-table .dash-group { border-left: 1px solid #EEF1F6 !important; }
     table.dash-table tbody tr.dash-total td { border-bottom: 0 !important; color: #0F172A !important; font-weight: 700; }
@@ -134,8 +134,8 @@
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-    <!-- Every service -->
-    <div class="lg:col-span-2 zi-card p-5">
+    <!-- Every service: with the money columns it needs the full width on laptops -->
+    <div class="{% if show_totals %}lg:col-span-3 min-[1600px]:col-span-2{% else %}lg:col-span-2{% endif %} zi-card p-5">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
                 <h3 class="text-lg font-bold text-ziggo-ink tracking-tight">Every service</h3>
@@ -151,13 +151,13 @@
             {% endif %}
         </div>
         <div style="overflow-x: auto;">
-            <table class="dash-table w-full text-sm {% if show_totals %}min-w-[640px]{% endif %}">
+            <table class="dash-table w-full text-sm {% if show_totals %}min-w-[780px]{% endif %}">
                 <thead>
                     {% if show_totals %}
                     <tr class="text-[10px] uppercase tracking-wider text-ziggo-faint font-bold">
                         <th></th><th></th>
-                        <th colspan="3" class="dash-group text-center">Today</th>
-                        <th colspan="3" class="dash-group text-center">Last {{ days }} days</th>
+                        <th colspan="4" class="dash-group text-center">Today</th>
+                        <th colspan="4" class="dash-group text-center">Last {{ days }} days</th>
                     </tr>
                     {% endif %}
                     <tr class="text-[11px] uppercase tracking-wider text-ziggo-faint font-bold">
@@ -167,8 +167,10 @@
                         <th class="dash-group text-right py-2 px-2">Done</th>
                         <th class="text-right py-2 px-2">Cancelled</th>
                         <th class="text-right py-2 px-2">Sales</th>
+                        <th class="text-right py-2 px-2" title="Ziggo's share of these sales">Commission</th>
                         <th class="dash-group text-right py-2 px-2">Done</th>
                         <th class="text-right py-2 px-2">Sales</th>
+                        <th class="text-right py-2 px-2" title="Ziggo's share of these sales">Commission</th>
                         <th class="text-right py-2 px-2" title="Cancelled out of all orders that finished">Cancel rate</th>
                         {% endif %}
                     </tr>
@@ -194,8 +196,10 @@
                         <td class="dash-group text-right px-2 tabular-nums">{{ r.today_done|num }}</td>
                         <td class="text-right px-2 tabular-nums">{% if r.today_cancelled is none %}<span class="text-ziggo-faint">–</span>{% else %}{{ r.today_cancelled|num }}{% endif %}</td>
                         <td class="text-right px-2 tabular-nums font-semibold text-ziggo-ink">{{ rs(r.today_sales) }}</td>
+                        <td class="text-right px-2 tabular-nums font-semibold text-ziggo-ink">{{ rs(r.today_commission) }}</td>
                         <td class="dash-group text-right px-2 tabular-nums">{{ r.period_done|num }}</td>
                         <td class="text-right px-2 tabular-nums font-semibold text-ziggo-ink">{{ rs(r.period_sales) }}</td>
+                        <td class="text-right px-2 tabular-nums font-semibold text-ziggo-ink">{{ rs(r.period_commission) }}</td>
                         <td class="text-right px-2 tabular-nums">{% if r.cancel_rate is none %}<span class="text-ziggo-faint">–</span>{% else %}{{ r.cancel_rate }}%{% endif %}</td>
                         {% endif %}
                     </tr>
@@ -207,8 +211,10 @@
                         <td class="dash-group text-right px-2 tabular-nums">{{ t.today_done|num }}</td>
                         <td class="text-right px-2 tabular-nums">{{ t.today_cancelled|num }}</td>
                         <td class="text-right px-2 tabular-nums">{{ rs(t.today_sales) }}</td>
+                        <td class="text-right px-2 tabular-nums">{{ rs(t.today_commission) }}</td>
                         <td class="dash-group text-right px-2 tabular-nums">{{ t.period_done|num }}</td>
                         <td class="text-right px-2 tabular-nums">{{ rs(t.period_sales) }}</td>
+                        <td class="text-right px-2 tabular-nums">{{ rs(t.period_commission) }}</td>
                         <td class="text-right px-2 tabular-nums">{% if t.cancel_rate is none %}–{% else %}{{ t.cancel_rate }}%{% endif %}</td>
                         {% endif %}
                     </tr>
@@ -216,12 +222,12 @@
             </table>
         </div>
         {% if show_totals %}
-        <p class="text-[11px] text-ziggo-faint mt-3">Sales are what customers paid for completed trips and delivered orders, counted on the day they finished. Gold is new memberships.</p>
+        <p class="text-[11px] text-ziggo-faint mt-3">Sales are what customers paid for completed trips and delivered orders, counted on the day they finished. Commission is Ziggo's share of those sales, worked out as in Finance: the platform fee on trips, the merchant's commission plus 20% of the delivery fee on food and Mart, the booking fee on event tickets, and the full price of Gold memberships.</p>
         {% endif %}
     </div>
 
     <!-- Needs attention -->
-    <div id="dashboardAttentionCard" class="zi-card p-5">
+    <div id="dashboardAttentionCard" class="{% if show_totals %}lg:col-span-3 lg:order-first min-[1600px]:col-span-1 min-[1600px]:order-none{% endif %} zi-card p-5">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-lg font-bold text-ziggo-ink tracking-tight">Needs attention</h3>
             <span class="zi-chip" style="background: #DCFCE7; color: #15803D;">Live</span>
@@ -236,7 +242,7 @@
             {% set waiting = summary.attention | selectattr('count') | list %}
             {% set clear = summary.attention | rejectattr('count') | list %}
             {% if waiting %}
-            <div class="space-y-1.5">
+            <div class="grid grid-cols-1 gap-1.5 {% if show_totals %}lg:grid-cols-3 min-[1600px]:grid-cols-1{% endif %}">
                 {% for a in waiting %}
                 {% set lv = levels[a.level] %}
                 <a href="{{ a.url }}" class="flex items-center gap-3 p-2 rounded-xl {{ lv[2] }} hover:brightness-[0.97] transition">
