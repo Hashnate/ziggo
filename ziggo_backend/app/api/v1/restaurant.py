@@ -409,6 +409,8 @@ async def reject_order(
     reason = (body.get("reason") or "Restaurant unable to accept").strip()
     o.status = FoodOrderStatus.CANCELLED
     o.cancellation_reason = reason
+    o.cancelled_at = datetime.now(timezone.utc)
+    o.cancelled_by = "restaurant"
     await _refund_wallet_if_needed(db, o, reason="restaurant rejected")
     await refund_redeemed_points(
         db, o, source_kind="food_order", description=f"Refund — {o.order_ref} rejected by the restaurant"
@@ -558,6 +560,7 @@ async def rebroadcast_to_riders(
             customer_user,
             items_count,
             Decimal(str(o.delivery_fee or 0)),
+            trigger="rebroadcast",
         )
     await db.commit()
     return {"ok": True, "status": o.status.value}

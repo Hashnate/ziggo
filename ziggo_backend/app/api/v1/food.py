@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, func
 from sqlalchemy.orm import selectinload
 
-from ...database import get_db
+from ...database import AsyncSessionLocal, get_db
 from ...models import (
     Driver,
     Restaurant,
@@ -18,6 +18,7 @@ from ...models import (
     FoodOrder,
     FoodOrderItem,
     FoodOrderStatus,
+    FoodDispatchLog,
     Customer,
     Notification,
     User,
@@ -49,6 +50,107 @@ from ...services import ipay_service
 router = APIRouter()
 
 
+FOOD_DISPATCH_RADIUS_KM = 10
+
+
+async def _log_food_dispatch(
+    db: AsyncSession,
+    order: "FoodOrder",
+    trigger: str,
+    audit: list,
+    qualified: list,
+    no_driver_reason: Optional[str] = None,
+) -> None:
+    """Record one dispatch in food_dispatch_logs for the admin Food Orders page:
+    the delivery driver offered the order, and every other delivery driver near
+    the restaurant with the reason they were passed over. The rows are saved
+    with the caller's commit. Never raises, and runs in a savepoint so that a
+    failure here can't spoil the caller's transaction."""
+    try:
+        async with db.begin_nested():
+            await _add_food_dispatch_rows(db, order, trigger, audit, qualified, no_driver_reason)
+    except Exception as e:
+        print(f"[food-dispatch-log] could not record dispatch of {order.order_ref}: {e!r}")
+
+
+async def _add_food_dispatch_rows(db, order, trigger, audit, qualified, no_driver_reason) -> None:
+    offered_id = qualified[0].id if qualified else None
+    in_range_ids = {d.id for d in qualified}
+    audit_ids = {rec.get("driver_id") for rec in audit if rec.get("driver_id")}
+    delivery_ids = set()
+    if audit_ids:
+        q = await db.execute(
+            select(Driver.id).where(Driver.id.in_(audit_ids), Driver.driver_type == "delivery")
+        )
+        delivery_ids = set(q.scalars().all())
+    seen = set()
+    for rec in audit:
+        d_id = rec.get("driver_id")
+        if not d_id or d_id in seen or d_id not in delivery_ids:
+            continue
+        seen.add(d_id)
+        if d_id == offered_id:
+            status, reason = "offered", None
+        elif d_id in in_range_ids:
+            status, reason = "skipped", "A nearer delivery driver was offered the order"
+        else:
+            status, reason = "skipped", (rec.get("disqualification_reason") or "Not available")[:255]
+        db.add(FoodDispatchLog(
+            food_order_id=order.id,
+            driver_id=d_id,
+            status=status,
+            reason=reason,
+            trigger=trigger,
+            distance_km=rec.get("distance_km"),
+            driver_lat=rec.get("driver_lat"),
+            driver_lng=rec.get("driver_lng"),
+        ))
+    if offered_id is None:
+        db.add(FoodDispatchLog(
+            food_order_id=order.id,
+            status="no_driver",
+            reason=no_driver_reason
+            or f"No free, online delivery driver within {FOOD_DISPATCH_RADIUS_KM} km of the restaurant",
+            trigger=trigger,
+        ))
+
+
+async def _food_dispatch_answer(order_id: int, driver_id: int, status: str) -> None:
+    """Mark a driver's latest offer of a food order as accepted or declined.
+    Uses its own session, so a failure here can't touch the caller's order.
+    Adds an accepted row when there was no offer on record (e.g. orders
+    dispatched before logging began)."""
+    try:
+        async with AsyncSessionLocal() as db:
+            await _food_dispatch_answer_in(db, order_id, driver_id, status)
+    except Exception as e:
+        print(f"[food-dispatch-log] could not record {status} of order {order_id}: {e!r}")
+
+
+async def _food_dispatch_answer_in(db: AsyncSession, order_id: int, driver_id: int, status: str) -> None:
+    q = await db.execute(
+        select(FoodDispatchLog)
+        .where(
+            FoodDispatchLog.food_order_id == order_id,
+            FoodDispatchLog.driver_id == driver_id,
+            FoodDispatchLog.status == "offered",
+        )
+        .order_by(FoodDispatchLog.id.desc())
+        .limit(1)
+    )
+    row = q.scalars().first()
+    now = datetime.now(timezone.utc)
+    if row is not None:
+        row.status = status
+        row.responded_at = now
+    elif status == "accepted":
+        db.add(FoodDispatchLog(
+            food_order_id=order_id, driver_id=driver_id, status="accepted",
+            reason="Accepted without an offer on record", responded_at=now,
+        ))
+    await db.commit()
+
+
 async def _broadcast_to_riders(
     db: AsyncSession,
     order: "FoodOrder",
@@ -56,14 +158,20 @@ async def _broadcast_to_riders(
     customer_user: "User",
     items_count: int,
     delivery_fee: Decimal,
+    trigger: str = "ready",
 ) -> None:
     """Broadcast a food order to every nearby online rider.
 
-    Called from two places:
+    Called from three places:
       • the legacy shim in create_food_order (restaurant has no owner)
       • restaurant.py /orders/{id}/ready (the normal path under P2)
+      • restaurant.py /orders/{id}/rebroadcast
+    Each call is recorded in food_dispatch_logs (see _log_food_dispatch).
     """
     if r.lat is None or r.lng is None:
+        await _log_food_dispatch(
+            db, order, trigger, [], [], no_driver_reason="The restaurant has no map location"
+        )
         await manager.send(
             customer_user.id,
             "no_drivers_available",
@@ -72,12 +180,14 @@ async def _broadcast_to_riders(
         )
         return
 
+    audit: list = []
     nearby = await find_all_nearby_drivers(
         db,
         float(r.lat),
         float(r.lng),
         vehicle_type=None,
-        max_distance_km=10,
+        max_distance_km=FOOD_DISPATCH_RADIUS_KM,
+        audit_records=audit,
     )
 
     # Filter to specific delivery driver only
@@ -85,6 +195,7 @@ async def _broadcast_to_riders(
         d for d in nearby
         if d.driver_type == "delivery"
     ]
+    await _log_food_dispatch(db, order, trigger, audit, qualified_drivers)
     nearby = [qualified_drivers[0]] if qualified_drivers else []
 
     # Driver earnings = delivery fee * (1 - 0.20)
@@ -786,7 +897,7 @@ async def create_food_order(
         order.ready_at = now
         await db.commit()
         if not order.is_self_pickup:
-            await _broadcast_to_riders(db, order, r, user, items_count, delivery_fee)
+            await _broadcast_to_riders(db, order, r, user, items_count, delivery_fee, trigger="new_order")
         else:
             await manager.send(
                 user.id,
@@ -1193,8 +1304,10 @@ async def accept_food_order(
         )
 
     order.driver_id = driver.id
+    order.rider_assigned_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(order)
+    await _food_dispatch_answer(order.id, driver.id, "accepted")
 
     # Get restaurant for the dismiss broadcast (same proximity query)
     r_q = await db.execute(select(Restaurant).where(Restaurant.id == order.restaurant_id))
@@ -1250,11 +1363,12 @@ async def decline_food_order(
 ):
     """Per-driver dismissal. Under broadcast dispatch the order stays open for
     any other driver to accept — there's nothing to forward."""
-    await _get_driver(db, user)
+    driver = await _get_driver(db, user)
     q = await db.execute(select(FoodOrder).where(FoodOrder.id == order_id))
     order = q.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    await _food_dispatch_answer(order.id, driver.id, "declined")
     await manager.send(
         user.id,
         "order_taken",
@@ -1308,6 +1422,9 @@ async def update_food_order_status(
 
     now = datetime.now(timezone.utc)
     order.status = new_status
+    if new_status == FoodOrderStatus.CANCELLED:
+        order.cancelled_at = now
+        order.cancelled_by = "rider"
     if new_status == FoodOrderStatus.OUT_FOR_DELIVERY:
         order.picked_up_at = now
     elif new_status == FoodOrderStatus.DELIVERED:

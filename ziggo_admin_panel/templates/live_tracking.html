@@ -68,7 +68,7 @@
     </div>
 
     <!-- Stat cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5">
             <span class="text-xl font-black text-ziggo-ink leading-none" id="statOnline">{{ online_drivers|num }}</span>
             <span class="pulse-dot"></span>
@@ -84,6 +84,16 @@
             <i class="fas fa-car text-ziggo"></i>
             <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Total Drivers</span>
         </div>
+        <a href="/admin/food-orders" class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5 hover:border-orange-300 transition" title="Riders carrying a food order now">
+            <span class="text-xl font-black text-ziggo-ink leading-none" id="statFood">{{ food_deliveries|num }}</span>
+            <i class="fas fa-hamburger text-orange-500"></i>
+            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Food Deliveries</span>
+        </a>
+        <a href="/admin/food-orders?view=active" class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5 hover:border-red-300 transition" title="Food orders ready at the restaurant that no rider has accepted">
+            <span class="text-xl font-black leading-none {% if food_waiting_rider %}text-red-600{% else %}text-ziggo-ink{% endif %}" id="statFoodWaiting">{{ food_waiting_rider|num }}</span>
+            <i class="fas fa-hourglass-half text-red-500"></i>
+            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Food Waiting for Rider</span>
+        </a>
     </div>
 
     <!-- Map -->
@@ -130,6 +140,7 @@
                     <button data-filter="all" class="active" type="button">All</button>
                     <button data-filter="online" type="button">Active</button>
                     <button data-filter="offline" type="button">Inactive</button>
+                    <button data-filter="food" type="button">🍔 Food</button>
                 </div>
             </div>
         </div>
@@ -271,14 +282,31 @@
 
     const driversState = new Map();
 
+    const JOB_ICONS = { food: '🍔', ride: '🚗', parcel: '📦', courier: '📦', mart: '🛒' };
+
+    function jobText(job, short) {
+        if (!job) return '';
+        let what = job.kind === 'food' ? job.label : `${job.kind} · ${job.label}`;
+        if (job.kind === 'food' && !short) what += ` · ${job.restaurant || 'Restaurant'}`;
+        return `${JOB_ICONS[job.kind] || '•'} ${job.ref} · ${what}`;
+    }
+
+    function popupJobHtml(job) {
+        if (!job) return '';
+        const color = job.kind === 'food' ? '#ea580c' : '#1e3a8a';
+        const link = job.url ? `<a href="${job.url}" style="color:${color};font-weight:800;text-decoration:underline;">Track</a>` : '';
+        return `<p style="font-size:11px;color:${color};margin:6px 0 0;font-weight:800;">${escapeHtml(jobText(job))} ${link}</p>`;
+    }
+
     function popupHtml(d) {
         return `<div style="font-family: inherit;">
-            <p style="font-weight:900;color:#0f172a;margin:0 0 2px;">${d.name}</p>
+            <p style="font-weight:900;color:#0f172a;margin:0 0 2px;">${escapeHtml(d.name)}</p>
             <p style="font-size:11px;color:#475569;margin:0;text-transform:capitalize;">${d.vehicle_type} · ${d.vehicle_number || '—'}</p>
             <p style="font-size:11px;color:#64748b;margin:4px 0 0;">${d.phone || ''}</p>
             <p style="font-size:10px;color:${d.is_online ? '#059669' : '#94a3b8'};margin:4px 0 0;font-weight:800;text-transform:uppercase;">
                 ${d.is_online ? '● Online' : '○ Offline'}
             </p>
+            ${popupJobHtml(d.job)}
         </div>`;
     }
 
@@ -325,7 +353,10 @@
     function getMarkerHtml(d) {
         if (d.is_online) {
             const curAngle = driverAngles.get(d.id) || 0;
-            return `<div style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;">
+            const onFood = d.job && d.job.kind === 'food';
+            const ring = onFood ? 'border: 3px solid #f97316; border-radius: 50%; background: rgba(255,237,213,0.75);' : '';
+            const badge = onFood ? '<span style="position:absolute;top:-6px;left:-6px;font-size:14px;line-height:1;">🍔</span>' : '';
+            return `<div style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; ${ring}">${badge}
                 <img src="${getVehicleTopAsset(d.vehicle_type)}" style="width: 38px; height: 38px; object-fit: contain; transform: rotate(${curAngle}deg); filter: drop-shadow(0 4px 8px rgba(0,0,0,0.45)); transition: transform 0.5s cubic-bezier(0.25, 0.1, 0.25, 1);" alt="${d.vehicle_type}">
                 <span style="position: absolute; bottom: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: #10B981; border: 1.5px solid white; box-shadow: 0 0 6px rgba(16,185,129,0.9);"></span>
             </div>`;
@@ -335,6 +366,8 @@
 
     function upsertMarker(d) {
         const prev = driversState.get(d.id);
+        // Location pushes carry no job: keep the one from the last feed load.
+        d = Object.assign({}, prev || {}, d);
         driversState.set(d.id, d);
         if (d.lat == null || d.lng == null) {
             if (markers.has(d.id)) {
@@ -376,9 +409,11 @@
                 infoWindow.setContent(popupHtml(d));
             }
         } else {
+            const driverId = d.id;
             const m = new HTMLMarker(gLatLng, htmlContent, () => {
-                infoWindow.setContent(popupHtml(d));
-                infoWindow.setPosition(gLatLng);
+                const cur = driversState.get(driverId) || d;
+                infoWindow.setContent(popupHtml(cur));
+                infoWindow.setPosition(m.latlng);
                 infoWindow.open(map);
             });
             m.setMap(map);
@@ -410,8 +445,9 @@
     function driverMatchesFilter(d) {
         if (listFilter === 'online' && !d.is_online) return false;
         if (listFilter === 'offline' && d.is_online) return false;
+        if (listFilter === 'food' && !(d.job && d.job.kind === 'food')) return false;
         if (listSearch) {
-            const hay = (d.name + ' ' + d.phone + ' ' + d.vehicle_number + ' ' + d.vehicle_type).toLowerCase();
+            const hay = (d.name + ' ' + d.phone + ' ' + d.vehicle_number + ' ' + d.vehicle_type + ' ' + (d.job ? d.job.ref : '')).toLowerCase();
             if (!hay.includes(listSearch)) return false;
         }
         return true;
@@ -464,12 +500,61 @@
                             ${d.is_online ? 'Active' : 'Inactive'}
                         </span>
                     </div>
+                    ${jobCardHtml(d)}
                     <p class="text-[10px] text-ziggo-faint font-bold">
-                        ${d.lat == null ? 'No GPS fix yet' : 'Last update ' + formatLastSeen(d.last_seen)}
+                        ${d.driver_type === 'delivery' ? '<span class="text-orange-600">Delivery rider</span> · ' : ''}${d.lat == null ? 'No GPS fix yet' : 'Last update ' + formatLastSeen(d.last_seen)}
                     </p>
                 </div>`;
         }).join('');
     }
+
+    function jobCardHtml(d) {
+        const job = d.job;
+        if (!job) return '';
+        const food = job.kind === 'food';
+        const cls = food ? 'bg-orange-50 text-orange-700 border-orange-200' : 'bg-blue-50 text-ziggo border-blue-100';
+        const link = job.url
+            ? `<a href="${job.url}" onclick="event.stopPropagation()" class="underline font-black shrink-0">Track</a>`
+            : '';
+        return `<div class="flex items-center gap-2 text-[11px] font-bold border rounded-lg px-2 py-1 mb-2 ${cls}">
+            <span class="truncate flex-1" title="${escapeHtml(jobText(job))}">${escapeHtml(jobText(job, true))}</span>${link}</div>`;
+    }
+
+    function setFoodStats(t) {
+        if (!t) return;
+        if (t.food_deliveries != null) document.getElementById('statFood').textContent = fmtNum(t.food_deliveries);
+        if (t.food_waiting_rider != null) {
+            const el = document.getElementById('statFoodWaiting');
+            el.textContent = fmtNum(t.food_waiting_rider);
+            el.classList.toggle('text-red-600', t.food_waiting_rider > 0);
+            el.classList.toggle('text-ziggo-ink', !(t.food_waiting_rider > 0));
+        }
+    }
+
+    // Location arrives live over the WebSocket; what each driver is doing
+    // (rides, food orders) is refreshed from the feed every 20 s.
+    async function refreshJobs() {
+        try {
+            const r = await fetch('/admin/live-tracking/feed');
+            if (!r.ok) return;
+            const j = await r.json();
+            j.drivers.forEach(fd => {
+                const cur = driversState.get(fd.id);
+                if (!cur) return;
+                const before = JSON.stringify(cur.job || null);
+                cur.job = fd.job || null;
+                cur.driver_type = fd.driver_type;
+                if (before !== JSON.stringify(cur.job) && markers.has(fd.id)) {
+                    markers.get(fd.id).setHtml(getMarkerHtml(cur));
+                }
+            });
+            setFoodStats(j.totals);
+            renderDriversList();
+        } catch (e) {
+            console.error('job refresh failed', e);
+        }
+    }
+    setInterval(refreshJobs, 20000);
 
     function focusDriver(id) {
         const d = driversState.get(id);
@@ -536,6 +621,7 @@
             document.getElementById('statOffline').textContent = fmtNum(j.totals.offline);
             document.getElementById('statTotal').textContent = fmtNum(j.totals.total);
             document.getElementById('liveOnlineLabel').textContent = j.totals.online;
+            setFoodStats(j.totals);
             markUpdated(j.server_time);
 
             const gpsDrivers = j.drivers.filter(d => d.lat != null && d.lng != null);

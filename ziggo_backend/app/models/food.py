@@ -160,9 +160,39 @@ class FoodOrder(Base):
     ready_at = Column(DateTime(timezone=True))
     picked_up_at = Column(DateTime(timezone=True))
     delivered_at = Column(DateTime(timezone=True))
+    # For the admin Food Orders tracking: when a rider took the order, and when
+    # and by whom ("restaurant", "rider", "system") it was cancelled.
+    rider_assigned_at = Column(DateTime(timezone=True))
+    cancelled_at = Column(DateTime(timezone=True))
+    cancelled_by = Column(String(20))
 
     items = relationship("FoodOrderItem", back_populates="order", cascade="all, delete-orphan")
     restaurant = relationship("Restaurant", back_populates="orders")
+
+
+class FoodDispatchLog(Base):
+    """Each time a food order is sent out to riders: who was offered it, who
+    was passed over and why, and what the rider did. One row per driver per
+    dispatch, or a single "no_driver" row when nobody could be offered it."""
+
+    __tablename__ = "food_dispatch_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    food_order_id = Column(Integer, ForeignKey("food_orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True, index=True)
+    # offered, accepted, declined, skipped, no_driver
+    status = Column(String(20), nullable=False, default="offered")
+    reason = Column(String(255))
+    # ready (restaurant marked it ready), new_order (restaurant without an
+    # owner account, sent at once), rebroadcast (restaurant sent it again)
+    trigger = Column(String(20))
+    distance_km = Column(DECIMAL(8, 2))
+    driver_lat = Column(DECIMAL(10, 7))
+    driver_lng = Column(DECIMAL(10, 7))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    responded_at = Column(DateTime(timezone=True))
+
+    driver = relationship("Driver")
 
 
 class FoodOrderItem(Base):

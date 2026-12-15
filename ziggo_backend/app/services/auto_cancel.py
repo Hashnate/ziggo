@@ -165,6 +165,8 @@ async def _run_once() -> None:
             for order in stale:
                 order.status = FoodOrderStatus.CANCELLED
                 order.cancellation_reason = "Restaurant did not respond in 5 minutes"
+                order.cancelled_at = datetime.now(timezone.utc)
+                order.cancelled_by = "system"
 
                 # Wallet refund
                 if order.payment_method == "wallet" and order.payment_status == "paid":

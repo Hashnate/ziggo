@@ -240,6 +240,14 @@ Customer dispatch: when a booking is created, **every** available online, approv
 
 **The customer's side** (`fcm_service._customer_order_text`): each order step (accepted, preparing, ready / finding a rider, rider on the way, on the way, completed, cancelled) is one plain notification with the normal sound on `ziggo_general_alerts_v2`, worded for the customer, tagged `order_food_<id>` / `order_market_<id>` so the next step replaces it. Payload hints: `self_pickup` and `delivery_mode` on ready, `rider_assigned` when a rider accepts. "No riders found" for a food or Mart order is sent to the customer without a push (`fcm=False`; the restaurant or store finds a rider), and a rider's own status change is not pushed back to them. Tests: `tests/test_customer_order_notifications.py`.
 
+### Food order tracking (admin)
+
+- **Pages** ([food_tracking.py](ziggo_admin_panel/food_tracking.py), its own router mounted in `main.py`): `/admin/food-orders` lists every order live (counts per step, orders late at a step flagged, filters) and `/admin/food-orders/{id}` shows one with a live map of the rider (`/ws/admin` `driver_location_update`), a timeline and the rider dispatch history. Per-order amounts for every admin; today's totals and missed orders per restaurant only for `can_see_business_totals`. Live Tracking shows what each driver is doing (`driver_jobs`) and food counts.
+- **Dispatch log** (`food_dispatch_logs`): `food._broadcast_to_riders` records each dispatch: the delivery driver offered the order, every other delivery driver near the restaurant with why they were passed over, or one `no_driver` row. Accept and decline update the driver's row. Pass `trigger=` (`ready`, `new_order`, `rebroadcast`) from any new caller. Logging never stops a dispatch (savepoint, own session).
+- `food_orders.rider_assigned_at`, `cancelled_at` and `cancelled_by` (`restaurant`, `rider`, `system`): a new path that assigns a rider or cancels a food order should set them.
+- How food dispatch works today: only the **nearest** free online delivery driver (`driver_type == "delivery"`) within 10 km gets the offer, for 30 s. Declining or not answering does not pass it on; the restaurant owner can send it again (`/restaurant/orders/{id}/rebroadcast`). Restaurants without an owner account skip the restaurant step and go straight to riders.
+- Tests: `tests/test_food_tracking.py`.
+
 ### Database
 
 - Production and staging run **Postgres 16** in Docker; the containers get `DATABASE_URL` from docker-compose. SQLite (`sqlite+aiosqlite:///./ziggo.db`) is only the bare local-dev fallback.

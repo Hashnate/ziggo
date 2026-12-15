@@ -168,6 +168,9 @@ PENDING_COLUMNS: Iterable[tuple[str, str, str]] = (
     ("users", "app_version", "VARCHAR(20)"),
     ("users", "app_platform", "VARCHAR(10)"),
     ("drivers", "area", "VARCHAR(100)"),
+    ("food_orders", "rider_assigned_at", "TIMESTAMP WITH TIME ZONE"),
+    ("food_orders", "cancelled_at", "TIMESTAMP WITH TIME ZONE"),
+    ("food_orders", "cancelled_by", "VARCHAR(20)"),
 )
 
 

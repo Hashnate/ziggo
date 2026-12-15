@@ -226,6 +226,8 @@ if os.path.isdir(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 app.include_router(admin_panel_routes.router, prefix="/admin", tags=["admin_panel"])
+from ziggo_admin_panel import food_tracking as admin_food_tracking  # noqa: E402
+app.include_router(admin_food_tracking.router, prefix="/admin", tags=["admin_panel"])
 
 @app.get("/download/apk", tags=["download"])
 @app.get(f"{settings.API_V1_STR}/download/apk", tags=["download"])

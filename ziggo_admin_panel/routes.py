@@ -9276,7 +9276,10 @@ async def admin_live_tracking(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
+    from .food_tracking import food_live_counts
+
     total, online = await _live_tracking_driver_totals(db)
+    food = await food_live_counts(db)
     return templates.TemplateResponse(
         request,
         "live_tracking.html",
@@ -9286,6 +9289,8 @@ async def admin_live_tracking(
             "total_drivers": total,
             "online_drivers": online,
             "offline_drivers": total - online,
+            "food_deliveries": food["food_deliveries"],
+            "food_waiting_rider": food["food_waiting_rider"],
             "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
         },
     )
@@ -9323,6 +9328,11 @@ async def admin_live_tracking_feed(
     )
     active_bookings_count = active_q.scalar_one()
 
+    from .food_tracking import driver_jobs, food_live_counts
+
+    jobs = await driver_jobs(db)
+    food = await food_live_counts(db)
+
     return {
         "drivers": [
             {
@@ -9336,6 +9346,8 @@ async def admin_live_tracking_feed(
                 "heading": float(d.current_heading) if d.current_heading is not None else 0.0,
                 "is_online": bool(d.is_online),
                 "last_seen": d.last_location_update.isoformat() if d.last_location_update else None,
+                "driver_type": d.driver_type or "",
+                "job": jobs.get(d.id),
             }
             for d in drivers
         ],
@@ -9344,6 +9356,8 @@ async def admin_live_tracking_feed(
             "offline": total - online,
             "total": total,
             "active_bookings": active_bookings_count or 0,
+            "food_deliveries": food["food_deliveries"],
+            "food_waiting_rider": food["food_waiting_rider"],
         },
         "server_time": datetime.now(timezone.utc).isoformat(),
     }

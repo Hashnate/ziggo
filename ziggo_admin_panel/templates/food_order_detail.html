@@ -1,0 +1,458 @@
+{% extends "base.html" %}
+
+{% block title %}{{ order_ref }} | Food Orders | Ziggo Admin{% endblock %}
+{% block page_title %}Food Order {{ order_ref }}{% endblock %}
+
+{% block head %}
+<style>
+    .fo-live-dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #10B981; box-shadow: 0 0 0 0 rgba(16,185,129,0.7);
+        animation: foPulse 1.5s ease-out infinite;
+    }
+    @keyframes foPulse {
+        0%   { box-shadow: 0 0 0 0 rgba(16,185,129,0.7); }
+        70%  { box-shadow: 0 0 0 10px rgba(16,185,129,0); }
+        100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+    }
+    .tl-step { position: relative; padding-left: 28px; padding-bottom: 16px; }
+    .tl-step:last-child { padding-bottom: 0; }
+    .tl-step::before { content: ''; position: absolute; left: 8px; top: 18px; bottom: -2px; width: 2px; background: #E2E8F0; }
+    .tl-step:last-child::before { display: none; }
+    .tl-step.done::before { background: #10B981; }
+    .tl-dot { position: absolute; left: 0; top: 2px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #CBD5E1; background: white; display: flex; align-items: center; justify-content: center; font-size: 9px; color: white; }
+    .tl-step.done .tl-dot { background: #10B981; border-color: #10B981; }
+    .tl-step.bad .tl-dot { background: #94A3B8; border-color: #94A3B8; }
+    .tl-step.current .tl-dot { border-color: #1E3A8A; box-shadow: 0 0 0 4px rgba(30,58,138,0.12); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5" id="page">
+
+    <div class="flex items-center justify-between flex-wrap gap-3">
+        <div class="flex items-center gap-3 flex-wrap">
+            <a href="/admin/food-orders" class="text-xs font-black text-ziggo-muted hover:text-ziggo"><i class="fas fa-arrow-left"></i> Food Orders</a>
+            <span class="text-sm font-black text-white bg-ziggo px-3 py-1 rounded-lg">{{ order_ref }}</span>
+            <span id="stagePill" class="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-gray-100 text-gray-600">…</span>
+            <span id="placedAt" class="text-xs font-bold text-ziggo-muted"></span>
+        </div>
+        <div class="flex items-center gap-2">
+            <span class="fo-live-dot" id="liveDot"></span>
+            <span class="text-xs font-black text-emerald-600 uppercase tracking-wider" id="liveLabel">Live</span>
+            <span class="text-xs text-ziggo-muted font-bold">· Updated <span id="updatedAt">--:--:--</span></span>
+        </div>
+    </div>
+
+    <div id="banners" class="space-y-2"></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Map -->
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-ziggo-line shadow-soft-sm overflow-hidden">
+            <div class="px-5 py-3 border-b border-ziggo-line flex items-center justify-between flex-wrap gap-2">
+                <h3 class="text-sm font-black text-ziggo-ink">Live map</h3>
+                <span id="riderGps" class="text-[11px] font-bold text-ziggo-muted"></span>
+            </div>
+            <div class="relative">
+                <div id="map" style="height: 440px;"></div>
+                <div class="absolute left-3 bottom-6 bg-white/95 rounded-xl shadow-md border border-ziggo-line px-3 py-2 text-[11px] font-bold text-ziggo-ink space-y-1 pointer-events-none">
+                    <div>🍽️ Restaurant</div>
+                    <div>🏠 Customer</div>
+                    <div>🛵 Rider (live)</div>
+                </div>
+                <button type="button" id="fitBtn" class="absolute top-3 right-3 bg-white rounded-xl shadow-md border border-ziggo-line px-3 py-1.5 text-xs font-bold text-ziggo-ink hover:bg-slate-50">
+                    <i class="fas fa-crosshairs text-gray-500"></i> Fit
+                </button>
+            </div>
+        </div>
+
+        <!-- Timeline -->
+        <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-5">
+            <h3 class="text-sm font-black text-ziggo-ink mb-4">Timeline</h3>
+            <div id="timeline"></div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-5 space-y-4" id="people"></div>
+        <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-5 lg:col-span-2" id="itemsCard"></div>
+    </div>
+
+    <!-- Dispatch history -->
+    <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm overflow-hidden">
+        <div class="px-5 py-3 border-b border-ziggo-line">
+            <h3 class="text-sm font-black text-ziggo-ink">Rider dispatch</h3>
+            <p class="text-[11px] text-ziggo-muted font-semibold">Each time the order was sent out: the delivery rider it was offered to, what they did, and why other delivery riders nearby were passed over.</p>
+        </div>
+        <div id="dispatch" class="p-5 space-y-5"></div>
+    </div>
+</div>
+
+<script>
+    const ORDER_ID = {{ order_id }};
+    const STAGE_STYLE = {
+        restaurant: 'bg-amber-100 text-amber-700', preparing: 'bg-blue-100 text-blue-700',
+        no_rider: 'bg-red-100 text-red-700', to_restaurant: 'bg-indigo-100 text-indigo-700',
+        delivering: 'bg-emerald-100 text-emerald-700', pickup: 'bg-slate-200 text-slate-700',
+        delivered: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-500',
+    };
+    const DISPATCH_STYLE = {
+        offered:     ['bg-blue-100 text-blue-700', 'Offered · waiting'],
+        no_response: ['bg-amber-100 text-amber-700', 'No response'],
+        declined:    ['bg-red-100 text-red-700', 'Declined'],
+        accepted:    ['bg-emerald-100 text-emerald-700', 'Accepted'],
+        skipped:     ['bg-gray-100 text-gray-500', 'Not offered'],
+    };
+
+    let order = null;
+    let map = null, Overlay = null;
+    const pins = {};
+    let lines = [];
+    let fittedWith = '';
+
+    function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function lkTime(iso, withDate) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        const t = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', hour12: false });
+        if (!withDate) return t;
+        return d.toLocaleDateString('en-GB', { timeZone: 'Asia/Colombo', day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + t;
+    }
+    function ago(iso) {
+        if (!iso) return 'never';
+        const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+        if (s < 60) return s + ' s ago';
+        if (s < 3600) return Math.floor(s / 60) + ' min ago';
+        if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+        return Math.floor(s / 86400) + ' days ago';
+    }
+    function gap(a, b) {
+        if (!a || !b) return '';
+        return minutesText(Math.round((new Date(b) - new Date(a)) / 60000));
+    }
+    function minutesText(m) {
+        if (m < 1) return '< 1 min';
+        if (m < 60) return m + ' min';
+        if (m < 1440) return Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+        return Math.floor(m / 1440) + ' days';
+    }
+    function secondsText(s) {
+        if (s < 120) return s + ' s';
+        return minutesText(Math.round(s / 60));
+    }
+    function money(v) { return 'Rs.' + fmtNum(v, 2); }
+    function vehicleAsset(type) {
+        const vt = String(type || '').toLowerCase();
+        if (vt.includes('scooter') || (vt.includes('moto') && !vt.includes('motor'))) return '/static/img/top_scooter.png';
+        if (vt.includes('bike') || vt.includes('motor')) return '/static/img/top_bike.png';
+        if (vt.includes('tuk') || vt.includes('three') || vt.includes('auto')) return '/static/img/top_tuk.png';
+        if (vt.includes('truck') || vt.includes('lorry')) return '/static/img/top_truck.png';
+        return '/static/img/top_car.png';
+    }
+
+    // ---------- panels ----------
+    function renderHeader(o) {
+        const pill = document.getElementById('stagePill');
+        pill.className = 'px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider ' + (STAGE_STYLE[o.stage.key] || 'bg-gray-100 text-gray-600');
+        pill.textContent = o.stage.label + (o.stage.active && o.stage.minutes != null ? ' · ' + minutesText(o.stage.minutes) : '');
+        document.getElementById('placedAt').textContent = 'Placed ' + lkTime(o.created_at, true) + (o.self_pickup ? ' · Self pickup' : '');
+
+        const b = [];
+        if (o.stage.alert) {
+            b.push(`<div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700"><i class="fas fa-triangle-exclamation"></i> ${esc(o.stage.alert)}.</div>`);
+        }
+        if (o.restaurant && !o.restaurant.has_owner && o.stage.active) {
+            b.push(`<div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800"><i class="fas fa-circle-info"></i> <b>${esc(o.restaurant.name)}</b> has no owner account. Its orders skip the restaurant and go straight to riders, and nobody can send them to riders again from the restaurant app.</div>`);
+        }
+        if (o.cancel) {
+            const by = o.cancel.by ? ` by ${esc(o.cancel.by)}` : '';
+            b.push(`<div class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm font-semibold text-gray-700"><i class="fas fa-ban"></i> Cancelled${by}${o.cancel.at ? ' at ' + lkTime(o.cancel.at, true) : ''}${o.cancel.reason ? ': ' + esc(o.cancel.reason) : ''}</div>`);
+        }
+        document.getElementById('banners').innerHTML = b.join('');
+    }
+
+    function renderTimeline(o) {
+        const steps = o.timeline;
+        const firstOpen = steps.findIndex(s => !s.done);
+        let prevAt = null;
+        document.getElementById('timeline').innerHTML = steps.map((s, i) => {
+            const cls = ['tl-step', s.done ? 'done' : '', s.bad ? 'bad' : '', (o.stage.active && i === firstOpen) ? 'current' : ''].join(' ');
+            const icon = s.bad ? '<i class="fas fa-times"></i>' : (s.done ? '<i class="fas fa-check"></i>' : '');
+            let when = '';
+            if (s.at) {
+                when = lkTime(s.at, false);
+                const g = gap(prevAt, s.at);
+                if (g && i > 0) when += ` <span class="text-ziggo-faint">(+${g})</span>`;
+                prevAt = s.at;
+            } else if (s.done) {
+                when = '<span class="text-ziggo-faint">time not recorded</span>';
+            } else if (o.stage.active && i === firstOpen) {
+                when = '<span class="text-ziggo font-black">Now</span>';
+            }
+            return `<div class="${cls}">
+                <span class="tl-dot">${icon}</span>
+                <div class="flex items-start justify-between gap-2">
+                    <p class="text-sm font-black ${s.done ? 'text-ziggo-ink' : 'text-ziggo-faint'}">${esc(s.label)}</p>
+                    <p class="text-[11px] font-bold text-ziggo-muted whitespace-nowrap">${when}</p>
+                </div>
+                ${s.note ? `<p class="text-[11px] font-semibold text-ziggo-muted">${esc(s.note)}</p>` : ''}
+            </div>`;
+        }).join('');
+    }
+
+    function phoneLink(p) {
+        return p ? `<a href="tel:${esc(p)}" class="text-ziggo font-bold">${esc(p)}</a>` : '<span class="text-ziggo-faint">No phone</span>';
+    }
+
+    function renderPeople(o) {
+        const r = o.restaurant, rd = o.rider;
+        const riderHtml = rd ? `
+            <p class="text-sm font-black text-ziggo-ink">${esc(rd.name)}</p>
+            <p class="text-xs">${phoneLink(rd.phone)}</p>
+            <p class="text-xs text-ziggo-muted font-semibold capitalize">${esc(rd.vehicle_type)} · ${esc(rd.vehicle_number || '–')}</p>
+            <p class="text-[11px] font-bold ${rd.is_online ? 'text-emerald-600' : 'text-gray-400'}">${rd.is_online ? '● Online' : '○ Offline'} · location ${ago(rd.last_seen)}</p>
+            <a href="/admin/drivers/${rd.id}/edit" class="text-[11px] font-black text-ziggo underline">Driver profile</a>`
+            : `<p class="text-sm font-bold ${o.stage.key === 'no_rider' ? 'text-red-600' : 'text-ziggo-faint'}">${o.self_pickup ? 'Self pickup, no rider' : (o.stage.key === 'no_rider' ? 'No rider has accepted yet' : 'No rider')}</p>`;
+        document.getElementById('people').innerHTML = `
+            <div>
+                <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mb-1">Customer</p>
+                <p class="text-sm font-black text-ziggo-ink">${esc(o.customer.name)}</p>
+                <p class="text-xs">${phoneLink(o.customer.phone)}</p>
+                <p class="text-xs text-ziggo-muted font-semibold mt-1">${esc(o.delivery.address)}</p>
+                ${o.delivery.instructions ? `<p class="text-xs text-amber-700 font-semibold mt-1"><i class="fas fa-sticky-note"></i> ${esc(o.delivery.instructions)}</p>` : ''}
+            </div>
+            <div class="border-t border-ziggo-line pt-4">
+                <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mb-1">Rider</p>
+                ${riderHtml}
+            </div>
+            <div class="border-t border-ziggo-line pt-4">
+                <p class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider mb-1">Restaurant</p>
+                ${r ? `<a href="/admin/restaurants/${r.id}" class="text-sm font-black text-ziggo-ink hover:text-ziggo">${esc(r.name)}</a>
+                <p class="text-xs">${phoneLink(r.phone)}</p>
+                <p class="text-xs text-ziggo-muted font-semibold">${esc(r.address)}</p>` : '<p class="text-sm text-ziggo-faint font-bold">Deleted restaurant</p>'}
+            </div>`;
+    }
+
+    function renderItems(o) {
+        const m = o.money;
+        const line = (label, v, cls) => v ? `<div class="flex justify-between text-sm ${cls || ''}"><span>${label}</span><span class="font-bold">${v < 0 ? '−' : ''}${money(Math.abs(v))}</span></div>` : '';
+        const rating = o.rating ? `<div class="border-t border-ziggo-line pt-3 mt-3 text-sm"><span class="text-amber-500">${'★'.repeat(o.rating.stars)}${'☆'.repeat(5 - o.rating.stars)}</span>
+            ${o.rating.feedback ? `<span class="text-ziggo-muted font-semibold"> “${esc(o.rating.feedback)}”</span>` : ''}</div>` : '';
+        document.getElementById('itemsCard').innerHTML = `
+            <h3 class="text-sm font-black text-ziggo-ink mb-3">Items & payment</h3>
+            <table class="w-full text-sm mb-3">
+                <tbody>${o.items.map(i => `<tr class="border-b border-ziggo-line">
+                    <td class="py-2 font-black text-ziggo-ink w-10">${i.qty}×</td>
+                    <td class="py-2"><span class="font-bold text-ziggo-ink">${esc(i.name)}</span>${i.portion ? ` <span class="text-[10px] font-black uppercase text-ziggo-muted">${esc(i.portion)}</span>` : ''}
+                        ${i.notes ? `<p class="text-[11px] text-amber-700 font-semibold">${esc(i.notes)}</p>` : ''}</td>
+                    <td class="py-2 text-right font-bold text-ziggo-ink whitespace-nowrap">${money(i.price * i.qty)}</td></tr>`).join('')}</tbody>
+            </table>
+            <div class="space-y-1 max-w-sm ml-auto text-ziggo-ink">
+                ${line('Items', m.items)}
+                ${line('Delivery fee', m.delivery_fee)}
+                ${line('Packing', m.packing)}
+                ${line('App usage charge', m.app_usage)}
+                ${line('Promo' + (m.promo_code ? ' ' + esc(m.promo_code) : ''), -m.discount, 'text-emerald-700')}
+                ${line('Points redeemed', -m.points, 'text-emerald-700')}
+                <div class="flex justify-between text-base font-black border-t border-ziggo-line pt-2"><span>Total</span><span>${money(m.total)}</span></div>
+                <p class="text-[11px] font-bold text-ziggo-muted text-right uppercase">${esc(m.payment_method)} · ${esc(m.payment_status)}</p>
+            </div>
+            ${rating}`;
+    }
+
+    function renderDispatch(o) {
+        const el = document.getElementById('dispatch');
+        if (o.self_pickup) {
+            el.innerHTML = '<p class="text-sm text-ziggo-muted font-semibold">Self-pickup order: it is never sent to riders.</p>';
+            return;
+        }
+        if (!o.dispatch.length) {
+            el.innerHTML = `<p class="text-sm text-ziggo-muted font-semibold">${['restaurant', 'preparing'].includes(o.stage.key)
+                ? 'Not sent to riders yet. That happens when the restaurant marks the food ready.'
+                : 'No dispatch recorded for this order. Orders sent out before dispatch tracking began have no history.'}</p>`;
+            return;
+        }
+        el.innerHTML = o.dispatch.map((d, idx) => {
+            const head = `<div class="flex items-center gap-2 mb-2 flex-wrap">
+                <span class="text-xs font-black text-white bg-slate-700 px-2 py-0.5 rounded">#${idx + 1}</span>
+                <span class="text-sm font-black text-ziggo-ink">${lkTime(d.at, true)}</span>
+                <span class="text-xs font-semibold text-ziggo-muted">${esc(d.trigger)}</span></div>`;
+            const none = d.no_driver ? `<p class="text-sm font-bold text-red-600 mb-2"><i class="fas fa-user-slash"></i> Nobody was offered the order: ${esc(d.no_driver)}.</p>` : '';
+            const rows = d.drivers.map(x => {
+                const [cls, label] = DISPATCH_STYLE[x.status] || ['bg-gray-100 text-gray-600', x.status];
+                let detail = x.reason ? esc(x.reason) : '';
+                if (x.response_seconds != null) detail = (x.status === 'accepted' ? 'Accepted' : 'Declined') + ' after ' + secondsText(x.response_seconds);
+                if (x.status === 'no_response') detail = 'Didn’t answer within 30 s';
+                return `<tr class="border-t border-ziggo-line">
+                    <td class="py-2 pr-3"><p class="text-sm font-bold text-ziggo-ink">${esc(x.name)}</p><p class="text-[11px] text-ziggo-muted font-semibold">${esc(x.phone)}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</p></td>
+                    <td class="py-2 pr-3 text-xs font-bold text-ziggo-ink whitespace-nowrap">${x.distance_km != null ? fmtNum(x.distance_km, 1) + ' km' : '–'}</td>
+                    <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${cls}">${label}</span></td>
+                    <td class="py-2 text-xs font-semibold text-ziggo-muted">${detail}</td></tr>`;
+            }).join('');
+            const table = d.drivers.length ? `<table class="w-full"><thead class="text-[10px] uppercase tracking-wider text-ziggo-muted"><tr>
+                <th class="text-left font-black pb-1">Delivery rider</th><th class="text-left font-black pb-1">From restaurant</th>
+                <th class="text-left font-black pb-1">Result</th><th class="text-left font-black pb-1"></th></tr></thead><tbody>${rows}</tbody></table>` : '';
+            return `<div>${head}${none}${table}</div>`;
+        }).join('');
+    }
+
+    // ---------- map ----------
+    function pinHtml(kind, o) {
+        if (kind === 'rider') {
+            const rd = o.rider;
+            return `<div style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,237,213,0.85);border:3px solid #f97316;">
+                <img src="${vehicleAsset(rd.vehicle_type)}" style="width:30px;height:30px;object-fit:contain;transform:rotate(${rd.heading || 0}deg);opacity:${rd.is_online ? 1 : 0.5}" alt=""></div>`;
+        }
+        const emoji = kind === 'restaurant' ? '🍽️' : '🏠';
+        const bg = kind === 'restaurant' ? '#ea580c' : '#dc2626';
+        return `<div style="width:36px;height:36px;border-radius:50%;background:${bg};border:3px solid white;box-shadow:0 4px 10px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;font-size:16px;">${emoji}</div>`;
+    }
+
+    function setPin(kind, lat, lng, html) {
+        if (lat == null || lng == null) {
+            if (pins[kind]) { pins[kind].setMap(null); delete pins[kind]; }
+            return;
+        }
+        const pos = new google.maps.LatLng(lat, lng);
+        if (pins[kind]) { pins[kind].setPosition(pos); pins[kind].setHtml(html); }
+        else { pins[kind] = new Overlay(pos, html); pins[kind].setMap(map); }
+    }
+
+    function drawLines(o) {
+        lines.forEach(l => l.setMap(null));
+        lines = [];
+        if (!o.stage.active) return;
+        const pt = p => p && p.lat != null && p.lng != null ? new google.maps.LatLng(p.lat, p.lng) : null;
+        const R = pt(o.restaurant), C = pt(o.delivery), D = o.rider ? pt(o.rider) : null;
+        const dashed = color => ({ strokeOpacity: 0, icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: color, scale: 3 }, offset: '0', repeat: '14px' }] });
+        const add = (a, b, color) => { if (a && b) lines.push(new google.maps.Polyline(Object.assign({ path: [a, b], map }, dashed(color)))); };
+        if (o.stage.key === 'delivering') add(D, C, '#10b981');
+        else {
+            if (o.stage.key === 'to_restaurant') add(D, R, '#f97316');
+            if (!o.self_pickup) add(R, C, '#94a3b8');
+        }
+    }
+
+    function fitMap(force) {
+        if (!map) return;
+        const key = Object.keys(pins).sort().join(',');
+        if (!force && key === fittedWith) return;
+        const b = new google.maps.LatLngBounds();
+        let n = 0;
+        for (const p of Object.values(pins)) { b.extend(p.latlng); n++; }
+        if (n === 1) { map.setCenter(b.getCenter()); map.setZoom(15); }
+        else if (n > 1) map.fitBounds(b, 60);
+        fittedWith = key;
+    }
+
+    function renderMap(o) {
+        if (!map) return;
+        setPin('restaurant', o.restaurant && o.restaurant.lat, o.restaurant && o.restaurant.lng, pinHtml('restaurant', o));
+        setPin('customer', o.self_pickup ? null : o.delivery.lat, o.self_pickup ? null : o.delivery.lng, pinHtml('customer', o));
+        const showRider = o.rider && o.stage.active && o.rider.lat != null;
+        setPin('rider', showRider ? o.rider.lat : null, showRider ? o.rider.lng : null, showRider ? pinHtml('rider', o) : '');
+        drawLines(o);
+        fitMap(false);
+        renderRiderGps(o);
+    }
+
+    function renderRiderGps(o) {
+        const el = document.getElementById('riderGps');
+        if (!o.rider || !o.stage.active) { el.textContent = ''; return; }
+        if (o.rider.lat == null) { el.textContent = 'Rider has no GPS location yet'; return; }
+        el.innerHTML = `<span class="${o.rider.is_online ? 'text-emerald-600' : 'text-gray-400'}">●</span> Rider location ${ago(o.rider.last_seen)}`;
+    }
+
+    function initMap() {
+        Overlay = class extends google.maps.OverlayView {
+            constructor(latlng, html) { super(); this.latlng = latlng; this.html = html; this.div = null; }
+            onAdd() {
+                this.div = document.createElement('div');
+                this.div.style.position = 'absolute';
+                this.div.innerHTML = this.html;
+                this.getPanes().overlayMouseTarget.appendChild(this.div);
+            }
+            draw() {
+                const p = this.getProjection() && this.getProjection().fromLatLngToDivPixel(this.latlng);
+                if (p && this.div) { this.div.style.left = (p.x - 20) + 'px'; this.div.style.top = (p.y - 20) + 'px'; }
+            }
+            onRemove() { if (this.div) { this.div.remove(); this.div = null; } }
+            setPosition(latlng) { this.latlng = latlng; this.draw(); }
+            setHtml(html) { this.html = html; if (this.div) this.div.innerHTML = html; }
+        };
+        map = new google.maps.Map(document.getElementById('map'), {
+            center: { lat: 6.9271, lng: 79.8612 }, zoom: 13, mapTypeControl: false, streetViewControl: false,
+        });
+        document.getElementById('fitBtn').addEventListener('click', () => fitMap(true));
+        if (order) renderMap(order);
+    }
+    window.initMap = initMap;
+    window.gm_authFailure = function () {
+        document.getElementById('map').innerHTML = '<div class="h-full flex items-center justify-center text-sm font-bold text-ziggo-muted">Map unavailable (Google Maps key missing or invalid)</div>';
+    };
+
+    // ---------- data ----------
+    function setLive(ok) {
+        document.getElementById('liveDot').style.background = ok ? '#10B981' : '#F59E0B';
+        const l = document.getElementById('liveLabel');
+        l.textContent = ok ? (order && !order.stage.active ? 'Finished' : 'Live') : 'Retrying…';
+        l.classList.toggle('text-emerald-600', ok);
+        l.classList.toggle('text-amber-600', !ok);
+    }
+
+    async function loadOrder() {
+        try {
+            const r = await fetch(`/admin/food-orders/${ORDER_ID}/feed`);
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            order = await r.json();
+            renderHeader(order);
+            renderTimeline(order);
+            renderPeople(order);
+            renderItems(order);
+            renderDispatch(order);
+            renderMap(order);
+            document.getElementById('updatedAt').textContent =
+                new Date(order.server_time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour12: false });
+            setLive(true);
+        } catch (e) {
+            console.error('food order feed failed', e);
+            setLive(false);
+        }
+    }
+
+    // The rider's position arrives live on the admin channel (same as Live Tracking).
+    let ws = null, wsDelay = 1000;
+    function openWs() {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${location.host}/ws/admin`);
+        ws.addEventListener('open', () => {
+            wsDelay = 1000;
+            ws._ping = setInterval(() => { try { ws.send('ping'); } catch (_) {} }, 30000);
+        });
+        ws.addEventListener('message', ev => {
+            let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
+            if (!msg || msg.event !== 'driver_location_update' || !order || !order.rider) return;
+            const d = msg.data || {};
+            if (d.id !== order.rider.id) return;
+            Object.assign(order.rider, { lat: d.lat, lng: d.lng, heading: d.heading, is_online: d.is_online, last_seen: d.last_seen });
+            renderMap(order);
+        });
+        ws.addEventListener('close', () => {
+            if (ws && ws._ping) clearInterval(ws._ping);
+            setTimeout(openWs, wsDelay);
+            wsDelay = Math.min(wsDelay * 2, 30000);
+        });
+    }
+
+    loadOrder().then(openWs);
+    setInterval(() => { if (!document.hidden && (!order || order.stage.active)) loadOrder(); }, 10000);
+    setInterval(() => { if (order) renderRiderGps(order); }, 5000);
+</script>
+{% if google_maps_api_key %}
+<script src="https://maps.googleapis.com/maps/api/js?key={{ google_maps_api_key }}&v=weekly&callback=initMap&loading=async" async defer></script>
+{% else %}
+<script>window.addEventListener('DOMContentLoaded', function () { window.gm_authFailure(); });</script>
+{% endif %}
+{% endblock %}
