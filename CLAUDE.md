@@ -248,6 +248,13 @@ Customer dispatch: when a booking is created, **every** available online, approv
 - How food dispatch works today: only the **nearest** free online delivery driver (`driver_type == "delivery"`) within 10 km gets the offer, for 30 s. Declining or not answering does not pass it on; the restaurant owner can send it again (`/restaurant/orders/{id}/rebroadcast`). Restaurants without an owner account skip the restaurant step and go straight to riders.
 - Tests: `tests/test_food_tracking.py`.
 
+### Admin dashboard
+
+- `/admin/dashboard` gets everything from [dashboard_summary.py](ziggo_admin_panel/dashboard_summary.py) `build_summary`. For every service (rides, rentals, Flash, courier, food, Mart, event tickets, Gold) it shows what is in progress now, today and the last 7 or 30 days. Days are Sri Lanka days, and an order counts on the day it finished. It also has a "Needs attention" list, people counts and a daily sales chart stacked by service.
+- Needs attention covers open SOS alerts, stuck food orders, trips waiting for a driver, Mart orders waiting for the store, incidents from the last hour (what drivers see), support tickets, wallet top-ups, driver applications, unread website messages and restaurants without an owner.
+- Completed and cancelled counts, sales, the chart and top-ups are shown only when `can_see_business_totals` allows. Data entry staff see what's running and the attention list.
+- To add a service, add its row in `_services`, its series in `_chart` (`CHART_SERIES`, in the palette's fixed order) and any queue in `_attention`. Tests: `tests/test_dashboard_summary.py`.
+
 ### Database
 
 - Production and staging run **Postgres 16** in Docker; the containers get `DATABASE_URL` from docker-compose. SQLite (`sqlite+aiosqlite:///./ziggo.db`) is only the bare local-dev fallback.

@@ -573,118 +573,32 @@ async def admin_dashboard(
     request: Request,
     days: int = 7,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    admin: User = Depends(current_admin),
 ):
-    from datetime import timedelta
-    from app.models import FareSetting
+    from app.models import FareSetting, FoodOrder, FoodOrderStatus, MarketOrder, MarketOrderStatus, PromoCode, WalletTransaction
+    from .dashboard_summary import build_summary
 
     if days not in (7, 30):
         days = 7
+    show_totals = can_see_business_totals(admin)
+    summary = await build_summary(db, days, show_totals)
 
-    customers = (await db.execute(select(func.count(Customer.id)))).scalar()
-    drivers = (await db.execute(select(func.count(Driver.id)).where(Driver.vehicle_number.isnot(None), Driver.vehicle_number != ""))).scalar()
-    bookings = (await db.execute(select(func.count(Booking.id)))).scalar()
-    online_drivers = (
-        await db.execute(
-            select(func.count(Driver.id)).where(
-                Driver.is_online == True, Driver.is_approved == True  # noqa: E712
-            )
-        )
-    ).scalar()
-    now_colombo = datetime.now(COLOMBO_TZ)
-    today_start_colombo = datetime(now_colombo.year, now_colombo.month, now_colombo.day, 0, 0, 0, tzinfo=COLOMBO_TZ)
-    today_start = today_start_colombo.astimezone(timezone.utc)
-    completed_today = (
-        await db.execute(
-            select(func.count(Booking.id)).where(
-                Booking.status == BookingStatus.COMPLETED, Booking.completed_at >= today_start
-            )
-        )
-    ).scalar()
-    cancelled_today = (
-        await db.execute(
-            select(func.count(Booking.id)).where(
-                Booking.status == BookingStatus.CANCELLED, Booking.cancelled_at >= today_start
-            )
-        )
-    ).scalar()
-    pending_drivers = (
-        await db.execute(
-            select(func.count(Driver.id)).where(
-                or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False),
-                Driver.vehicle_number.isnot(None),
-                Driver.vehicle_number != "",
-            )
-        )
-    ).scalar()
-    # Total revenue across ALL streams (rides + flash, food, market, gold)
-    from app.models import FoodOrder, FoodOrderStatus, MarketOrder, MarketOrderStatus, WalletTransaction
-    from sqlalchemy import cast as _cast, Date as _Date
-    _rev_rides = (await db.execute(select(func.coalesce(func.sum(Booking.final_amount), 0)).where(Booking.status == BookingStatus.COMPLETED))).scalar() or 0
-    if float(_rev_rides) == 0:
-        all_drivers_earnings = (await db.execute(select(func.coalesce(func.sum(Driver.total_earnings), 0)))).scalar() or 0
-        if float(all_drivers_earnings) > 0:
-            # 25% commission is added, so total ride gmv is 1.25 * all_drivers_earnings
-            _rev_rides = float(all_drivers_earnings) * 1.25
-    _rev_food = (await db.execute(select(func.coalesce(func.sum(FoodOrder.final_amount), 0)).where(FoodOrder.status == FoodOrderStatus.DELIVERED))).scalar() or 0
-    _rev_market = (await db.execute(select(func.coalesce(func.sum(MarketOrder.final_amount), 0)).where(MarketOrder.status == MarketOrderStatus.DELIVERED))).scalar() or 0
-    _rev_gold = (await db.execute(select(func.coalesce(func.sum(WalletTransaction.amount), 0)).where(WalletTransaction.reference_id == "GOLD"))).scalar() or 0
-    revenue = float(_rev_rides) + float(_rev_food) + float(_rev_market) + float(_rev_gold)
-    avg_surge = (
-        await db.execute(
-            select(func.coalesce(func.avg(FareSetting.surge_multiplier), 1))
-        )
-    ).scalar()
+    revenue = None
+    if show_totals:
+        # All-time sales across every service (rides and parcels, food, Mart, Gold).
+        _rev_rides = (await db.execute(select(func.coalesce(func.sum(Booking.final_amount), 0)).where(Booking.status == BookingStatus.COMPLETED))).scalar() or 0
+        if float(_rev_rides) == 0:
+            all_drivers_earnings = (await db.execute(select(func.coalesce(func.sum(Driver.total_earnings), 0)))).scalar() or 0
+            if float(all_drivers_earnings) > 0:
+                # 25% commission is added, so total ride gmv is 1.25 * all_drivers_earnings
+                _rev_rides = float(all_drivers_earnings) * 1.25
+        _rev_food = (await db.execute(select(func.coalesce(func.sum(FoodOrder.final_amount), 0)).where(FoodOrder.status == FoodOrderStatus.DELIVERED))).scalar() or 0
+        _rev_market = (await db.execute(select(func.coalesce(func.sum(MarketOrder.final_amount), 0)).where(MarketOrder.status == MarketOrderStatus.DELIVERED))).scalar() or 0
+        _rev_gold = (await db.execute(select(func.coalesce(func.sum(WalletTransaction.amount), 0)).where(WalletTransaction.reference_id == "GOLD"))).scalar() or 0
+        revenue = float(_rev_rides) + float(_rev_food) + float(_rev_market) + float(_rev_gold)
 
-    # Daily revenue for the last N days — across ALL streams (in Colombo calendar days)
-    window_start = today_start - timedelta(days=days - 1)
-    window_end = today_start + timedelta(days=1)
-    rev_by_day = {}
-
-    def _acc_dt_rev(dt, amt):
-        if not dt:
-            return
-        c_dt = to_colombo_dt(dt)
-        if c_dt:
-            k = c_dt.date().isoformat()
-            rev_by_day[k] = rev_by_day.get(k, 0.0) + float(amt or 0)
-
-    for dt, amt in (await db.execute(
-        select(Booking.booked_at, Booking.final_amount)
-        .where(Booking.status == BookingStatus.COMPLETED, Booking.booked_at >= window_start, Booking.booked_at < window_end)
-    )).all():
-        _acc_dt_rev(dt, amt)
-    for dt, amt in (await db.execute(
-        select(FoodOrder.created_at, FoodOrder.final_amount)
-        .where(FoodOrder.status == FoodOrderStatus.DELIVERED, FoodOrder.created_at >= window_start, FoodOrder.created_at < window_end)
-    )).all():
-        _acc_dt_rev(dt, amt)
-    for dt, amt in (await db.execute(
-        select(MarketOrder.created_at, MarketOrder.final_amount)
-        .where(MarketOrder.status == MarketOrderStatus.DELIVERED, MarketOrder.created_at >= window_start, MarketOrder.created_at < window_end)
-    )).all():
-        _acc_dt_rev(dt, amt)
-    for dt, amt in (await db.execute(
-        select(WalletTransaction.created_at, WalletTransaction.amount)
-        .where(WalletTransaction.reference_id == "GOLD", WalletTransaction.created_at >= window_start, WalletTransaction.created_at < window_end)
-    )).all():
-        _acc_dt_rev(dt, amt)
-
-    labels = []
-    data = []
-    for i in range(days - 1, -1, -1):
-        day_start = today_start_colombo - timedelta(days=i)
-        if days == 30:
-            labels.append(day_start.strftime("%b %d"))
-        else:
-            labels.append(day_start.strftime("%a"))
-        data.append(rev_by_day.get(day_start.date().isoformat(), 0.0))
-
-    from app.models import Restaurant, MarketVendor, PromoCode, Complaint
-    total_restaurants = (await db.execute(select(func.count(Restaurant.id)))).scalar() or 0
-    total_vendors = (await db.execute(select(func.count(MarketVendor.id)))).scalar() or 0
-    active_promos = (await db.execute(select(func.count(PromoCode.id)).where(PromoCode.is_active == True))).scalar() or 0
-    open_complaints = (await db.execute(select(func.count(Complaint.id)).where(Complaint.status == "open"))).scalar() or 0
+    avg_surge = (await db.execute(select(func.coalesce(func.avg(FareSetting.surge_multiplier), 1)))).scalar()
+    active_promos = (await db.execute(select(func.count(PromoCode.id)).where(PromoCode.is_active == True))).scalar() or 0  # noqa: E712
 
     return templates.TemplateResponse(
         request, "dashboard.html",
@@ -692,22 +606,12 @@ async def admin_dashboard(
             "request": request,
             "active_page": "dashboard",
             "days": days,
+            "show_totals": show_totals,
+            "summary": summary,
             "stats": {
-                "total_customers": customers,
-                "total_drivers": drivers,
-                "total_bookings": bookings,
-                "online_drivers": online_drivers,
-                "completed_today": completed_today,
-                "cancelled_today": cancelled_today,
-                "pending_drivers": pending_drivers,
-                "revenue": float(revenue or 0),
+                "revenue": revenue,
                 "avg_surge": float(avg_surge or 1),
-                "revenue_chart_labels": labels,
-                "revenue_chart_data": data,
-                "total_restaurants": total_restaurants,
-                "total_vendors": total_vendors,
                 "active_promos": active_promos,
-                "open_complaints": open_complaints,
             },
         },
     )

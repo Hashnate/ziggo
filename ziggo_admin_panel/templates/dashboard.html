@@ -3,33 +3,107 @@
 {% block title %}Dashboard | Ziggo Admin{% endblock %}
 {% block page_title %}Overview{% endblock %}
 
+{% macro rs(v) %}Rs.{{ "{:,.0f}".format(v or 0) }}{% endmacro %}
+
+{% block head %}
+<style>
+    /* Compact, wrapping cells for the dashboard tables (base.html styles long list tables). */
+    table.dash-table thead th { position: static !important; background: transparent !important; box-shadow: none !important;
+        padding: 6px 8px !important; font-size: 10.5px !important; white-space: nowrap; }
+    table.dash-table tbody td { padding: 8px 8px !important; font-size: 13px !important; }
+    table.dash-table tbody td.dash-name { white-space: normal !important; min-width: 170px; }
+    table.dash-table .dash-group { border-left: 1px solid #EEF1F6 !important; }
+    table.dash-table tbody tr.dash-total td { border-bottom: 0 !important; color: #0F172A !important; font-weight: 700; }
+    #salesTableWrap table thead th { padding: 8px 8px !important; }
+    #salesTableWrap table tbody td { padding: 6px 8px !important; }
+</style>
+{% endblock %}
+
 {% block content %}
+{% set p = summary.people %}
+{% set t = summary.totals if show_totals else {} %}
 <!-- Hero card -->
 <div class="rounded-2xl px-6 py-4 mb-4 text-white relative overflow-hidden shadow-soft-sm bg-slate-900 border border-slate-800">
     <div class="relative flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
             <h2 class="text-lg font-bold tracking-tight text-white leading-tight">Welcome back, Admin!</h2>
-            <p class="text-xs text-slate-400 font-medium">Here's what's happening with Ziggo today.</p>
+            <p class="text-xs text-slate-400 font-medium">Here's what's happening across every Ziggo service today.</p>
         </div>
-        {% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2">
+            <a href="/admin/live-tracking" class="px-4 py-2 rounded-xl bg-slate-800 text-white font-semibold text-xs hover:bg-slate-700 transition border border-slate-700">
+                Live Tracking
+            </a>
+            {% if show_totals %}
             <a href="/admin/finance" class="px-4 py-2 rounded-xl bg-white text-slate-900 font-semibold text-xs hover:bg-slate-100 transition shadow-sm">
                 Finance Detail
             </a>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 </div>
 
-<!-- Stats grid -->
-<div id="dashboardStatsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+<!-- Headline numbers -->
+<div id="dashboardStatsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+    <a href="/admin/live-tracking" class="zi-stat block group">
+        <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ summary.live_total|num }}</h3>
+                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">In progress now</p>
+                {% if summary.searching %}
+                <span class="zi-chip bg-amber-50 text-amber-800 border border-amber-100">
+                    <i class="fas fa-clock text-[10px] mr-1"></i> {{ summary.searching|num }} looking for a driver
+                </span>
+                {% else %}
+                <span class="zi-chip bg-ziggo-soft text-ziggo border border-blue-100/60">
+                    <i class="fas fa-route text-[10px] mr-1"></i> Trips and orders
+                </span>
+                {% endif %}
+            </div>
+            <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
+                <i class="fas fa-satellite-dish"></i>
+            </div>
+        </div>
+    </a>
+
+    {% if show_totals %}
+    <a href="/admin/finance" class="zi-stat block group">
+        <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ rs(t.today_sales) }}</h3>
+                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Sales today</p>
+                <span class="zi-chip bg-emerald-50 text-emerald-700 border border-emerald-100/60">
+                    <i class="fas fa-check text-[10px] mr-1"></i> {{ t.today_done|num }} completed · {{ t.today_cancelled|num }} cancelled
+                </span>
+            </div>
+            <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
+                <i class="fas fa-coins"></i>
+            </div>
+        </div>
+    </a>
+    {% else %}
+    <a href="#dashboardAttentionCard" class="zi-stat block group">
+        <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ summary.attention_total|num }}</h3>
+                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Needs attention</p>
+                <span class="zi-chip bg-ziggo-soft text-ziggo border border-blue-100/60">
+                    <i class="fas fa-list-check text-[10px] mr-1"></i> SOS, stuck orders, tickets
+                </span>
+            </div>
+            <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
+                <i class="fas fa-bell"></i>
+            </div>
+        </div>
+    </a>
+    {% endif %}
+
     <a href="/admin/customers" class="zi-stat block group">
         <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ stats.total_customers|num }}</h3>
-                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Total Customers</p>
+                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ p.customers|num }}</h3>
+                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Customers</p>
                 <span class="zi-chip bg-ziggo-soft text-ziggo border border-blue-100/60">
-                    <i class="fas fa-circle text-[5px] mr-1"></i> Active Members
+                    <i class="fas fa-user-plus text-[10px] mr-1"></i> {{ p.customers_new_today|num }} new today
                 </span>
             </div>
             <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
@@ -38,13 +112,13 @@
         </div>
     </a>
 
-    <a href="/admin/drivers" class="zi-stat block group">
+    <a href="/admin/live-tracking" class="zi-stat block group">
         <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ stats.total_drivers|num }}</h3>
-                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Total Drivers</p>
+                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ p.online|num }}<span class="text-sm font-semibold text-slate-400"> of {{ p.drivers|num }}</span></h3>
+                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Drivers online</p>
                 <span class="zi-chip bg-emerald-50 text-emerald-700 border border-emerald-100/60">
-                    <i class="fas fa-circle text-[5px] mr-1 text-emerald-500"></i> {{ stats.online_drivers|num }} Online Now
+                    <i class="fas fa-circle text-[5px] mr-1 text-emerald-500"></i> {{ p.online_ride|num }} ride · {{ p.online_delivery|num }} delivery
                 </span>
             </div>
             <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
@@ -52,106 +126,193 @@
             </div>
         </div>
     </a>
-
-    <a href="/admin/bookings" class="zi-stat block group">
-        <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">{{ stats.total_bookings|num }}</h3>
-                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Total Bookings</p>
-                <span class="zi-chip bg-ziggo-soft text-ziggo border border-blue-100/60">
-                    <i class="fas fa-check text-[10px] mr-1"></i> Lifetime Rides
-                </span>
-            </div>
-            <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
-                <i class="fas fa-route"></i>
-            </div>
-        </div>
-    </a>
-
-    {% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
-    <a href="/admin/finance" class="zi-stat block group">
-        <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-                <h3 class="text-2xl font-bold text-slate-900 tracking-tight leading-none">Rs.{{ "{:,.0f}".format(stats.revenue or 0) }}</h3>
-                <p class="text-xs uppercase font-semibold text-slate-400 tracking-wider mt-1.5 mb-2">Total Revenue</p>
-                <span class="zi-chip bg-ziggo-soft text-ziggo border border-blue-100/60">
-                    <i class="fas fa-chart-line text-[10px] mr-1"></i> Estimated MRR
-                </span>
-            </div>
-            <div class="stat-icon text-ziggo border-blue-100 bg-blue-50/40" style="margin-bottom:0">
-                <i class="fas fa-coins"></i>
-            </div>
-        </div>
-    </a>
-    {% endif %}
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-    <!-- Revenue Chart -->
-    {% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
+    <!-- Every service -->
     <div class="lg:col-span-2 zi-card p-5">
-        <div class="flex items-center justify-between mb-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-                <h3 class="text-lg font-bold text-ziggo-ink tracking-tight">Revenue performance</h3>
-                <p class="text-xs text-ziggo-faint mt-1 font-semibold">Daily revenue across all services</p>
+                <h3 class="text-lg font-bold text-ziggo-ink tracking-tight">Every service</h3>
+                <p class="text-xs text-ziggo-faint mt-1 font-semibold">
+                    {% if show_totals %}What's running now, today, and over the last {{ days }} days{% else %}What's running right now{% endif %}
+                </p>
             </div>
-            <select onchange="window.location.href='?days=' + this.value" class="bg-white border border-ziggo-line text-sm rounded-xl px-3.5 py-2 outline-none font-semibold text-ziggo-ink hover:border-ziggo focus:border-ziggo transition cursor-pointer">
+            {% if show_totals %}
+            <select id="dashboardDays" onchange="window.location.href='?days=' + this.value" class="bg-white border border-ziggo-line text-sm rounded-xl px-3.5 py-2 outline-none font-semibold text-ziggo-ink hover:border-ziggo focus:border-ziggo transition cursor-pointer">
                 <option value="7" {% if days == 7 %}selected{% endif %}>Last 7 days</option>
                 <option value="30" {% if days == 30 %}selected{% endif %}>Last 30 days</option>
             </select>
+            {% endif %}
         </div>
-        <div class="h-60">
-            <canvas id="revenueChart"></canvas>
+        <div style="overflow-x: auto;">
+            <table class="dash-table w-full text-sm {% if show_totals %}min-w-[640px]{% endif %}">
+                <thead>
+                    {% if show_totals %}
+                    <tr class="text-[10px] uppercase tracking-wider text-ziggo-faint font-bold">
+                        <th></th><th></th>
+                        <th colspan="3" class="dash-group text-center">Today</th>
+                        <th colspan="3" class="dash-group text-center">Last {{ days }} days</th>
+                    </tr>
+                    {% endif %}
+                    <tr class="text-[11px] uppercase tracking-wider text-ziggo-faint font-bold">
+                        <th class="text-left py-2 px-1">Service</th>
+                        <th class="text-right py-2 px-2">Now</th>
+                        {% if show_totals %}
+                        <th class="dash-group text-right py-2 px-2">Done</th>
+                        <th class="text-right py-2 px-2">Cancelled</th>
+                        <th class="text-right py-2 px-2">Sales</th>
+                        <th class="dash-group text-right py-2 px-2">Done</th>
+                        <th class="text-right py-2 px-2">Sales</th>
+                        <th class="text-right py-2 px-2" title="Cancelled out of all orders that finished">Cancel rate</th>
+                        {% endif %}
+                    </tr>
+                </thead>
+                <tbody id="dashboardServices">
+                    {% for r in summary.services %}
+                    <tr class="border-t border-ziggo-line/70 hover:bg-slate-50/70">
+                        <td class="dash-name">
+                            <a href="{{ r.url }}" class="flex items-center gap-2.5 min-w-0">
+                                <span class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center bg-ziggo-soft text-ziggo text-xs"><i class="fas {{ r.icon }}"></i></span>
+                                <span class="min-w-0">
+                                    <span class="block font-semibold text-ziggo-ink leading-tight">{{ r.name }}</span>
+                                    {% if r.live_note %}
+                                    <span class="block text-[11px] leading-tight mt-0.5 {% if r.live_alert %}text-amber-800 font-semibold{% else %}text-ziggo-faint{% endif %}">
+                                        {% if r.live_alert %}<i class="fas fa-clock text-[9px] mr-0.5"></i>{% endif %}{{ r.live_note }}
+                                    </span>
+                                    {% endif %}
+                                </span>
+                            </a>
+                        </td>
+                        <td class="text-right px-2 font-bold text-ziggo-ink tabular-nums">{% if r.live is none %}<span class="text-ziggo-faint font-normal">–</span>{% else %}{{ r.live|num }}{% endif %}</td>
+                        {% if show_totals %}
+                        <td class="dash-group text-right px-2 tabular-nums">{{ r.today_done|num }}</td>
+                        <td class="text-right px-2 tabular-nums">{% if r.today_cancelled is none %}<span class="text-ziggo-faint">–</span>{% else %}{{ r.today_cancelled|num }}{% endif %}</td>
+                        <td class="text-right px-2 tabular-nums font-semibold text-ziggo-ink">{{ rs(r.today_sales) }}</td>
+                        <td class="dash-group text-right px-2 tabular-nums">{{ r.period_done|num }}</td>
+                        <td class="text-right px-2 tabular-nums font-semibold text-ziggo-ink">{{ rs(r.period_sales) }}</td>
+                        <td class="text-right px-2 tabular-nums">{% if r.cancel_rate is none %}<span class="text-ziggo-faint">–</span>{% else %}{{ r.cancel_rate }}%{% endif %}</td>
+                        {% endif %}
+                    </tr>
+                    {% endfor %}
+                    <tr class="dash-total">
+                        <td class="dash-name">All services</td>
+                        <td class="text-right px-2 tabular-nums">{{ summary.live_total|num }}</td>
+                        {% if show_totals %}
+                        <td class="dash-group text-right px-2 tabular-nums">{{ t.today_done|num }}</td>
+                        <td class="text-right px-2 tabular-nums">{{ t.today_cancelled|num }}</td>
+                        <td class="text-right px-2 tabular-nums">{{ rs(t.today_sales) }}</td>
+                        <td class="dash-group text-right px-2 tabular-nums">{{ t.period_done|num }}</td>
+                        <td class="text-right px-2 tabular-nums">{{ rs(t.period_sales) }}</td>
+                        <td class="text-right px-2 tabular-nums">{% if t.cancel_rate is none %}–{% else %}{{ t.cancel_rate }}%{% endif %}</td>
+                        {% endif %}
+                    </tr>
+                </tbody>
+            </table>
         </div>
+        {% if show_totals %}
+        <p class="text-[11px] text-ziggo-faint mt-3">Sales are what customers paid for completed trips and delivered orders, counted on the day they finished. Gold is new memberships.</p>
+        {% endif %}
+    </div>
+
+    <!-- Needs attention -->
+    <div id="dashboardAttentionCard" class="zi-card p-5">
+        <div class="flex items-center justify-between mb-3">
+            <h3 class="text-lg font-bold text-ziggo-ink tracking-tight">Needs attention</h3>
+            <span class="zi-chip" style="background: #DCFCE7; color: #15803D;">Live</span>
+        </div>
+        <div id="dashboardAttention">
+            {% set levels = {
+                'critical': ('fa-circle-exclamation', 'text-red-700', 'bg-red-50', 'Urgent'),
+                'serious': ('fa-triangle-exclamation', 'text-orange-700', 'bg-orange-50', 'Late'),
+                'warning': ('fa-clock', 'text-amber-800', 'bg-amber-50', 'Waiting'),
+                'info': ('fa-inbox', 'text-ziggo', 'bg-blue-50/70', 'To review'),
+            } %}
+            {% set waiting = summary.attention | selectattr('count') | list %}
+            {% set clear = summary.attention | rejectattr('count') | list %}
+            {% if waiting %}
+            <div class="space-y-1.5">
+                {% for a in waiting %}
+                {% set lv = levels[a.level] %}
+                <a href="{{ a.url }}" class="flex items-center gap-3 p-2 rounded-xl {{ lv[2] }} hover:brightness-[0.97] transition">
+                    <span class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center bg-white shadow-soft-sm {{ lv[1] }}" title="{{ lv[3] }}"><i class="fas {{ lv[0] }} text-xs"></i></span>
+                    <span class="flex-1 min-w-0">
+                        <span class="block text-sm font-semibold text-ziggo-ink leading-tight">{{ a.label }}</span>
+                        <span class="block text-[10px] uppercase tracking-wider font-bold {{ lv[1] }}">{{ lv[3] }}</span>
+                    </span>
+                    <span class="text-base font-bold text-ziggo-ink tabular-nums">{{ a.count|num }}</span>
+                    <i class="fas fa-chevron-right text-[10px] text-ziggo-faint"></i>
+                </a>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="p-3 rounded-xl bg-emerald-50 text-sm font-semibold text-emerald-800"><i class="fas fa-check mr-1.5"></i>Nothing is waiting right now.</div>
+            {% endif %}
+            {% if clear %}
+            <p class="text-[10px] uppercase tracking-wider font-bold text-ziggo-faint mt-4 mb-1.5"><i class="fas fa-check mr-1"></i>All clear</p>
+            <div class="flex flex-wrap gap-1.5">
+                {% for a in clear %}
+                <a href="{{ a.url }}" class="text-[11px] text-ziggo-muted bg-slate-50 border border-ziggo-line rounded-lg px-2 py-0.5 hover:text-ziggo">{{ a.label }}</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4">
+    {% if show_totals %}
+    <!-- Sales by service -->
+    <div class="lg:col-span-2 zi-card p-5">
+        <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+            <div>
+                <h3 class="text-lg font-bold text-ziggo-ink tracking-tight">Sales by service</h3>
+                <p id="dashboardChartMeta" class="text-xs text-ziggo-faint mt-1 font-semibold">
+                    {{ rs(summary.chart.total) }} in the last {{ days }} days · {{ rs(stats.revenue) }} all time
+                </p>
+            </div>
+            <div class="flex items-center bg-slate-100 rounded-xl p-0.5 text-xs font-semibold" role="tablist">
+                <button type="button" id="salesViewChart" class="px-3 py-1.5 rounded-lg bg-white shadow-sm text-ziggo-ink">Chart</button>
+                <button type="button" id="salesViewTable" class="px-3 py-1.5 rounded-lg text-ziggo-muted">Table</button>
+            </div>
+        </div>
+        <div id="salesLegend" class="flex flex-wrap gap-x-4 gap-y-1.5 mb-3"></div>
+        <div id="salesChartWrap" class="h-64 relative">
+            <canvas id="salesChart" aria-label="Daily sales by service, stacked" role="img"></canvas>
+            <div id="salesEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center px-4 bg-white">
+                <i class="fas fa-chart-column text-3xl text-ziggo-faint mb-3"></i>
+                <p class="text-sm font-bold text-ziggo-ink">No sales in this period yet</p>
+                <p class="text-xs text-ziggo-faint mt-1">Completed trips and delivered orders will appear here.</p>
+            </div>
+        </div>
+        <div id="salesTableWrap" class="hidden h-64 overflow-auto"></div>
     </div>
     {% endif %}
 
-    <!-- Activity stream -->
-    <div class="{% if request.state.admin and request.state.admin.admin_role == 'data_entry' %}lg:col-span-3{% endif %} zi-card p-5">
-        <div class="flex items-center justify-between mb-3">
-            <h3 class="text-lg font-black text-ziggo-ink">Today's activity</h3>
-            <span class="zi-chip" style="background: #DCFCE7; color: #15803D;">Live</span>
-        </div>
-        <div id="dashboardActivityStream" class="space-y-2">
-            <div class="flex items-center gap-3 p-2.5 rounded-xl bg-green-50/60">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center text-green-600 bg-white shadow-soft-sm">
-                    <i class="fas fa-check"></i>
-                </div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-sm font-black text-ziggo-ink">{{ stats.completed_today|num }} completed rides</p>
-                    <p class="text-[11px] text-ziggo-faint font-bold uppercase tracking-wider">Today</p>
-                </div>
-            </div>
-            <div class="flex items-center gap-3 p-2.5 rounded-xl bg-red-50/60">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center text-red-500 bg-white shadow-soft-sm">
-                    <i class="fas fa-times"></i>
-                </div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-sm font-black text-ziggo-ink">{{ stats.cancelled_today|num }} cancelled rides</p>
-                    <p class="text-[11px] text-ziggo-faint font-bold uppercase tracking-wider">Today</p>
-                </div>
-            </div>
-            <div class="flex items-center gap-3 p-2.5 rounded-xl bg-blue-50/60">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center text-ziggo bg-white shadow-soft-sm">
-                    <i class="fas fa-id-card"></i>
-                </div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-sm font-black text-ziggo-ink">{{ stats.pending_drivers|num }} driver applications</p>
-                    <p class="text-[11px] text-ziggo-faint font-bold uppercase tracking-wider">Awaiting review</p>
-                </div>
-            </div>
-            <div class="flex items-center gap-3 p-2.5 rounded-xl bg-blue-50/60">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center text-ziggo bg-white shadow-soft-sm">
-                    <i class="fas fa-bolt"></i>
-                </div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-sm font-black text-ziggo-ink">{{ stats.online_drivers|num }} drivers online</p>
-                    <p class="text-[11px] text-ziggo-faint font-bold uppercase tracking-wider">Right now</p>
-                </div>
-            </div>
+    <!-- People -->
+    <div class="{% if not show_totals %}lg:col-span-3{% endif %} zi-card p-5">
+        <h3 class="text-lg font-bold text-ziggo-ink tracking-tight mb-3">People</h3>
+        <div class="{% if not show_totals %}md:flex md:items-stretch md:gap-3{% endif %}">
+        <div id="dashboardPeople" class="grid grid-cols-2 {% if not show_totals %}md:grid-cols-4 md:flex-1{% endif %} gap-2.5">
+            <a href="/admin/customers" class="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 transition">
+                <p class="text-xl font-bold text-ziggo-ink tabular-nums leading-none">{{ p.customers_new_period|num }}</p>
+                <p class="text-[11px] text-ziggo-muted font-semibold mt-1">New customers, last {{ days }} days</p>
+            </a>
+            <a href="/admin/drivers?status=online" class="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 transition">
+                <p class="text-xl font-bold text-ziggo-ink tabular-nums leading-none">{{ p.online_ride|num }}<span class="text-xs text-ziggo-faint font-semibold"> / {{ (p.drivers - p.delivery_drivers)|num }}</span></p>
+                <p class="text-[11px] text-ziggo-muted font-semibold mt-1">Ride drivers online</p>
+            </a>
+            <a href="/admin/live-tracking" class="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 transition">
+                <p class="text-xl font-bold text-ziggo-ink tabular-nums leading-none">{{ p.online_delivery|num }}<span class="text-xs text-ziggo-faint font-semibold"> / {{ p.delivery_drivers|num }}</span></p>
+                <p class="text-[11px] text-ziggo-muted font-semibold mt-1">Delivery riders online <span class="text-ziggo-faint">(food goes to these)</span></p>
+            </a>
+            <a href="/admin/restaurants" class="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 transition">
+                <p class="text-xl font-bold text-ziggo-ink tabular-nums leading-none">{{ p.restaurants_open|num }}<span class="text-xs text-ziggo-faint font-semibold"> / {{ p.restaurants|num }}</span></p>
+                <p class="text-[11px] text-ziggo-muted font-semibold mt-1">Restaurants switched on</p>
+            </a>
         </div>
 
-        <div id="dashboardAvgSurge" class="mt-4 p-4 rounded-2xl relative overflow-hidden border border-blue-100"
+        <div id="dashboardAvgSurge" class="mt-3 {% if not show_totals %}md:mt-0 md:w-64 md:shrink-0{% endif %} p-4 rounded-2xl relative overflow-hidden border border-blue-100"
              style="background: linear-gradient(135deg, #F5F8FF 0%, #EAF1FF 100%);">
             <p class="text-[10px] font-black uppercase tracking-[0.16em] text-ziggo-faint mb-1 relative">Average surge (live)</p>
             <div class="flex items-end justify-between relative">
@@ -162,33 +323,34 @@
             </div>
             <p class="text-[10px] mt-2 text-ziggo-muted relative">From <a href="/admin/fare-settings" class="underline font-bold text-ziggo">fare settings</a></p>
         </div>
+        </div>
     </div>
 </div>
 
 <!-- Quick links -->
 <div id="dashboardQuickLinks" class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
-    <a href="/admin/restaurants" class="zi-card zi-card-hover p-5 flex items-center gap-4">
-        <div class="w-12 h-12 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
+    <a href="/admin/food-orders" class="zi-card zi-card-hover p-5 flex items-center gap-4">
+        <div class="w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
             <i class="fas fa-utensils text-lg"></i>
         </div>
         <div>
             <p class="text-xs font-black uppercase text-ziggo-faint tracking-widest">Food</p>
-            <p class="text-sm font-black text-ziggo-ink mt-0.5">Manage restaurants</p>
-            <span class="text-[11px] text-ziggo-muted font-bold block mt-1">{{ stats.total_restaurants|num }} registered</span>
+            <p class="text-sm font-black text-ziggo-ink mt-0.5">Track food orders</p>
+            <span class="text-[11px] text-ziggo-muted font-bold block mt-1">{{ p.restaurants|num }} restaurants</span>
         </div>
     </a>
     <a href="/admin/market" class="zi-card zi-card-hover p-5 flex items-center gap-4">
-        <div class="w-12 h-12 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
+        <div class="w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
             <i class="fas fa-store text-lg"></i>
         </div>
         <div>
             <p class="text-xs font-black uppercase text-ziggo-faint tracking-widest">Mart</p>
-            <p class="text-sm font-black text-ziggo-ink mt-0.5">Manage vendors</p>
-            <span class="text-[11px] text-ziggo-muted font-bold block mt-1">{{ stats.total_vendors|num }} registered</span>
+            <p class="text-sm font-black text-ziggo-ink mt-0.5">Manage stores</p>
+            <span class="text-[11px] text-ziggo-muted font-bold block mt-1">{{ p.stores_active|num }} active of {{ p.stores|num }}</span>
         </div>
     </a>
     <a href="/admin/promotions" class="zi-card zi-card-hover p-5 flex items-center gap-4">
-        <div class="w-12 h-12 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
+        <div class="w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
             <i class="fas fa-percent text-lg"></i>
         </div>
         <div>
@@ -198,155 +360,192 @@
         </div>
     </a>
     <a href="/admin/support" class="zi-card zi-card-hover p-5 flex items-center gap-4">
-        <div class="w-12 h-12 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
+        <div class="w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center bg-ziggo-soft text-ziggo">
             <i class="fas fa-headset text-lg"></i>
         </div>
         <div>
             <p class="text-xs font-black uppercase text-ziggo-faint tracking-widest">Support</p>
-            <p class="text-sm font-black text-ziggo-ink mt-0.5">Complaints</p>
-            <span class="text-[11px] text-ziggo-muted font-bold block mt-1">{{ stats.open_complaints|num }} open</span>
+            <p class="text-sm font-black text-ziggo-ink mt-0.5">Tickets</p>
+            <span class="text-[11px] text-ziggo-muted font-bold block mt-1">{{ (summary.attention | selectattr('key', 'equalto', 'support') | first).count|num }} open</span>
         </div>
     </a>
 </div>
 
-{% if not request.state.admin or request.state.admin.admin_role != 'data_entry' %}
-<div id="revenueChartData" class="hidden"
-     data-labels='{{ stats.revenue_chart_labels | tojson }}'
-     data-revenue='{{ stats.revenue_chart_data | tojson }}'>
-</div>
+{% if show_totals %}
+<div id="salesChartData" class="hidden" data-chart='{{ summary.chart | tojson }}'></div>
 {% endif %}
 {% endblock %}
 
 {% block scripts %}
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+{% if show_totals %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endif %}
 <script>
     (function() {
-        const chartEl = document.getElementById('revenueChart');
-        const dataEl = document.getElementById('revenueChartData');
-        if (!chartEl || !dataEl) return;
+        var chart = null;
+        var data = null;
+        var hidden = {};
+        var fmtRs = function (v) { return 'Rs.' + Math.round(v || 0).toLocaleString('en-US'); };
+        var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
-        const labels = JSON.parse(dataEl.getAttribute('data-labels') || '[]');
-        const revenueData = JSON.parse(dataEl.getAttribute('data-revenue') || '[]');
+        function readData(doc) {
+            var el = doc.getElementById('salesChartData');
+            if (!el) return null;
+            try { return JSON.parse(el.getAttribute('data-chart') || 'null'); } catch (e) { return null; }
+        }
 
-        const ctx = chartEl.getContext('2d');
-        const grad = ctx.createLinearGradient(0, 0, 0, 300);
-        grad.addColorStop(0, 'rgba(37, 99, 235, 0.22)');
-        grad.addColorStop(1, 'rgba(37, 99, 235, 0.00)');
+        function seriesTotal(s) { return s.data.reduce(function (a, b) { return a + b; }, 0); }
 
-        let chartInstance = null;
-        const drawChart = () => {
-            chartInstance = new Chart(ctx, {
-                type: 'line',
+        function renderLegend() {
+            var el = document.getElementById('salesLegend');
+            if (!el || !data) return;
+            el.innerHTML = data.datasets.map(function (s, i) {
+                return '<button type="button" data-i="' + i + '" class="flex items-center gap-1.5 text-xs font-semibold text-ziggo-ink' +
+                    (hidden[s.key] ? ' opacity-40 line-through' : '') + '" title="Show or hide ' + esc(s.label) + '">' +
+                    '<span class="w-2.5 h-2.5 rounded-sm" style="background:' + s.color + '"></span>' + esc(s.label) +
+                    '<span class="text-ziggo-faint font-medium">' + fmtRs(seriesTotal(s)) + '</span></button>';
+            }).join('');
+            el.querySelectorAll('button').forEach(function (b) {
+                b.addEventListener('click', function () {
+                    var s = data.datasets[+b.getAttribute('data-i')];
+                    hidden[s.key] = !hidden[s.key];
+                    if (chart) { chart.setDatasetVisibility(+b.getAttribute('data-i'), !hidden[s.key]); chart.update(); }
+                    renderLegend();
+                });
+            });
+        }
+
+        function renderTable() {
+            var el = document.getElementById('salesTableWrap');
+            if (!el || !data) return;
+            var head = '<tr class="text-[11px] uppercase tracking-wider text-ziggo-faint font-bold"><th class="text-left py-2 px-1 sticky top-0 bg-white">Day</th>' +
+                data.datasets.map(function (s) { return '<th class="text-right py-2 px-2 sticky top-0 bg-white">' + esc(s.label) + '</th>'; }).join('') +
+                '<th class="text-right py-2 px-2 sticky top-0 bg-white">Total</th></tr>';
+            var rows = data.labels.map(function (label, d) {
+                var total = 0;
+                var cells = data.datasets.map(function (s) { total += s.data[d]; return '<td class="text-right px-2 tabular-nums">' + (s.data[d] ? fmtRs(s.data[d]) : '<span class="text-ziggo-faint">–</span>') + '</td>'; }).join('');
+                return '<tr class="border-t border-ziggo-line/70"><td class="py-1.5 px-1 font-semibold text-ziggo-ink">' + esc(label) + '</td>' + cells +
+                    '<td class="text-right px-2 tabular-nums font-bold text-ziggo-ink">' + fmtRs(total) + '</td></tr>';
+            }).reverse().join('');
+            el.innerHTML = '<table class="w-full text-sm min-w-[560px]"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table>';
+        }
+
+        // The stack's top bar is the last visible series with sales that day; only it gets rounded corners.
+        function topOfStack(c, dayIndex) {
+            for (var i = c.data.datasets.length - 1; i >= 0; i--) {
+                if (c.isDatasetVisible(i) && (c.data.datasets[i].data[dayIndex] || 0) > 0) return i;
+            }
+            return -1;
+        }
+
+        function drawChart() {
+            var canvas = document.getElementById('salesChart');
+            if (!canvas || !data || typeof Chart === 'undefined') return;
+            var font = { family: getComputedStyle(document.body).fontFamily, size: 11, weight: '500' };
+            chart = new Chart(canvas.getContext('2d'), {
+                type: 'bar',
                 data: {
-                    labels: labels,
-                    datasets: [{
-                        label: 'Revenue (Rs.)',
-                        data: revenueData,
-                        borderColor: '#1E40AF',
-                        backgroundColor: grad,
-                        fill: true,
-                        tension: 0.4,
-                        borderWidth: 2.5,
-                        pointBackgroundColor: '#fff',
-                        pointBorderColor: '#1E40AF',
-                        pointBorderWidth: 2,
-                        pointRadius: 3,
-                        pointHoverRadius: 6,
-                        pointHoverBackgroundColor: '#1E40AF',
-                        pointHoverBorderColor: '#fff'
-                    }]
+                    labels: data.labels,
+                    datasets: data.datasets.map(function (s) {
+                        return {
+                            label: s.label, data: s.data.slice(), backgroundColor: s.color, hoverBackgroundColor: s.color,
+                            hidden: !!hidden[s.key],
+                            borderColor: '#ffffff', borderWidth: { top: 2, left: 0, right: 0, bottom: 0 },
+                            borderRadius: function (ctx) {
+                                return topOfStack(ctx.chart, ctx.dataIndex) === ctx.datasetIndex
+                                    ? { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 } : 0;
+                            },
+                            borderSkipped: 'start', maxBarThickness: 40, stack: 'sales'
+                        };
+                    })
                 },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
                     plugins: {
                         legend: { display: false },
                         tooltip: {
-                            backgroundColor: '#0F172A',
-                            padding: 12,
-                            cornerRadius: 12,
-                            titleFont: { family: 'Sora', weight: '700' },
-                            bodyFont: { family: 'Sora', weight: '500' },
+                            backgroundColor: '#0F172A', padding: 12, cornerRadius: 12, boxPadding: 4,
+                            titleFont: font, bodyFont: font, footerFont: Object.assign({}, font, { weight: '700' }),
+                            filter: function (item) { return item.raw > 0; },
+                            itemSort: function (a, b) { return b.datasetIndex - a.datasetIndex; },
+                            callbacks: {
+                                label: function (item) { return ' ' + item.dataset.label + ': ' + fmtRs(item.raw); },
+                                footer: function (items) {
+                                    var sum = items.reduce(function (a, it) { return a + it.raw; }, 0);
+                                    return items.length > 1 ? 'Total: ' + fmtRs(sum) : '';
+                                }
+                            }
                         }
                     },
                     scales: {
-                        y: {
-                            beginAtZero: true,
-                            grid: { color: 'rgba(15, 23, 42, 0.04)', drawBorder: false },
-                            ticks: { font: { family: 'Sora', weight: '500', size: 11 }, color: '#94A3B8' }
-                        },
-                        x: {
-                            grid: { display: false, drawBorder: false },
-                            ticks: { font: { family: 'Sora', weight: '500', size: 11 }, color: '#94A3B8', maxRotation: 0, autoSkip: true, maxTicksLimit: 12 }
-                        }
+                        x: { stacked: true, grid: { display: false }, border: { display: false },
+                             ticks: { font: font, color: '#94A3B8', maxRotation: 0, autoSkip: true, maxTicksLimit: 12 } },
+                        y: { stacked: true, beginAtZero: true, border: { display: false },
+                             grid: { color: 'rgba(15, 23, 42, 0.05)' },
+                             ticks: { font: font, color: '#94A3B8', maxTicksLimit: 6,
+                                      callback: function (v) { return v >= 1000 ? 'Rs.' + (v / 1000).toLocaleString('en-US') + 'k' : 'Rs.' + v; } } }
                     }
                 }
             });
-            return chartInstance;
-        };
-
-        // If there's no revenue in this period, show a clean empty state instead of a flat 0 line
-        if (!revenueData.some(function (v) { return v > 0; })) {
-            chartEl.parentElement.innerHTML =
-                '<div class="h-full flex flex-col items-center justify-center text-center px-4">' +
-                '<i class="fas fa-chart-line text-3xl text-ziggo-faint mb-3"></i>' +
-                '<p class="text-sm font-bold text-ziggo-ink">No revenue data for this period yet</p>' +
-                '<p class="text-xs text-ziggo-faint mt-1">Completed bookings will appear here.</p></div>';
-        } else if (document.fonts && document.fonts.ready) {
-            document.fonts.ready.then(drawChart);
-        } else {
-            drawChart();
         }
 
-        // Silent in-place DOM updater hook for background auto-sync
-        window.ziUpdatePageContent = function(newDoc) {
+        function showEmpty() {
+            var empty = document.getElementById('salesEmpty');
+            if (empty) empty.classList.toggle('hidden', !!(data && data.total > 0));
+        }
+
+        function setView(table) {
+            var c = document.getElementById('salesChartWrap'), t = document.getElementById('salesTableWrap');
+            var bc = document.getElementById('salesViewChart'), bt = document.getElementById('salesViewTable');
+            if (!c || !t) return;
+            c.classList.toggle('hidden', table); t.classList.toggle('hidden', !table);
+            bc.className = 'px-3 py-1.5 rounded-lg ' + (table ? 'text-ziggo-muted' : 'bg-white shadow-sm text-ziggo-ink');
+            bt.className = 'px-3 py-1.5 rounded-lg ' + (table ? 'bg-white shadow-sm text-ziggo-ink' : 'text-ziggo-muted');
+        }
+
+        data = readData(document);
+        if (data) {
+            renderLegend();
+            renderTable();
+            showEmpty();
+            drawChart();
+            document.getElementById('salesViewChart').addEventListener('click', function () { setView(false); });
+            document.getElementById('salesViewTable').addEventListener('click', function () { setView(true); });
+        }
+
+        // Background auto-sync (base.html) hands us the freshly fetched page.
+        window.ziUpdatePageContent = function (newDoc) {
             var curContent = document.getElementById('mainContent');
             var newContent = newDoc.getElementById('mainContent');
             if (!curContent || !newContent) return false;
 
-            // 1. Update stats grid
-            var curStats = curContent.querySelector('#dashboardStatsGrid');
-            var newStats = newContent.querySelector('#dashboardStatsGrid');
-            if (curStats && newStats) {
-                curStats.innerHTML = newStats.innerHTML;
-            }
+            ['dashboardStatsGrid', 'dashboardServices', 'dashboardAttention', 'dashboardPeople',
+             'dashboardAvgSurge', 'dashboardQuickLinks', 'dashboardChartMeta'].forEach(function (id) {
+                var cur = curContent.querySelector('#' + id);
+                var fresh = newContent.querySelector('#' + id);
+                if (cur && fresh) cur.innerHTML = fresh.innerHTML;
+            });
 
-            // 2. Update activity stream
-            var curActivity = curContent.querySelector('#dashboardActivityStream');
-            var newActivity = newContent.querySelector('#dashboardActivityStream');
-            if (curActivity && newActivity) {
-                curActivity.innerHTML = newActivity.innerHTML;
-            }
-
-            // 3. Update live surge card
-            var curSurge = curContent.querySelector('#dashboardAvgSurge');
-            var newSurge = newContent.querySelector('#dashboardAvgSurge');
-            if (curSurge && newSurge) {
-                curSurge.innerHTML = newSurge.innerHTML;
-            }
-
-            // 4. Update quick links counts
-            var curQuick = curContent.querySelector('#dashboardQuickLinks');
-            var newQuick = newContent.querySelector('#dashboardQuickLinks');
-            if (curQuick && newQuick) {
-                curQuick.innerHTML = newQuick.innerHTML;
-            }
-
-            // 5. Update revenue chart data smoothly without restarting the canvas
-            var newDataEl = newDoc.getElementById('revenueChartData');
-            if (newDataEl && chartInstance) {
-                try {
-                    var newLabels = JSON.parse(newDataEl.getAttribute('data-labels') || '[]');
-                    var newRev = JSON.parse(newDataEl.getAttribute('data-revenue') || '[]');
-                    chartInstance.data.labels = newLabels;
-                    chartInstance.data.datasets[0].data = newRev;
-                    chartInstance.update();
-                } catch (e) {
-                    console.warn('[dashboard] chart update error:', e);
+            var fresh = readData(newDoc);
+            if (fresh && data) {
+                data = fresh;
+                renderLegend();
+                renderTable();
+                showEmpty();
+                if (chart) {
+                    try {
+                        chart.data.labels = fresh.labels;
+                        fresh.datasets.forEach(function (s, i) {
+                            if (chart.data.datasets[i]) chart.data.datasets[i].data = s.data.slice();
+                        });
+                        chart.update();
+                    } catch (e) {
+                        console.warn('[dashboard] chart update error:', e);
+                    }
                 }
             }
-
             return true;
         };
     })();
