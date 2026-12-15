@@ -45,6 +45,7 @@ router = APIRouter()
 
 S = FoodOrderStatus
 ACTIVE = (S.PENDING, S.CONFIRMED, S.PREPARING, S.READY_FOR_PICKUP, S.OUT_FOR_DELIVERY)
+NEWEST_FIRST = (FoodOrder.created_at.desc(), FoodOrder.id.desc())  # every tab of the list
 PAGE_SIZE = 50
 
 # An active order is flagged once it has been at one step this many minutes.
@@ -292,7 +293,7 @@ async def food_orders_feed(
         select(FoodOrder)
         .options(selectinload(FoodOrder.restaurant), selectinload(FoodOrder.items))
         .where(FoodOrder.status.in_(ACTIVE), *scope)
-        .order_by(FoodOrder.created_at.asc())
+        .order_by(*NEWEST_FIRST)
     )
     active = aq.scalars().all()
     stages = {o.id: order_stage(o, now) for o in active}
@@ -322,17 +323,13 @@ async def food_orders_feed(
                 select(FoodOrder)
                 .options(selectinload(FoodOrder.restaurant), selectinload(FoodOrder.items))
                 .where(FoodOrder.status.in_(ACTIVE), *filters)
+                .order_by(*NEWEST_FIRST)
             )
             orders = fq.scalars().all()
         else:
             orders = list(active)
         if view == "attention":
             orders = [o for o in orders if (stages.get(o.id) or order_stage(o, now))["alert"]]
-        # Late orders first, then the longest waiting.
-        orders.sort(key=lambda o: (
-            0 if (stages.get(o.id) or order_stage(o, now))["alert"] else 1,
-            -((stages.get(o.id) or order_stage(o, now))["minutes"] or 0),
-        ))
         total = len(orders)
         pages = 1
     else:
@@ -346,7 +343,7 @@ async def food_orders_feed(
             select(FoodOrder)
             .options(selectinload(FoodOrder.restaurant), selectinload(FoodOrder.items))
             .where(*filters)
-            .order_by(FoodOrder.created_at.desc())
+            .order_by(*NEWEST_FIRST)
             .offset((page - 1) * PAGE_SIZE)
             .limit(PAGE_SIZE)
         )

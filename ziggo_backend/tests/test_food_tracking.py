@@ -279,14 +279,17 @@ async def test_feed_stages_attention_and_totals(world):
     c = j["counts"]
     assert (c["restaurant"], c["preparing"], c["no_rider"], c["to_restaurant"], c["delivering"], c["pickup"]) == (1, 1, 1, 1, 1, 1)
     assert c["active"] == 6 and c["attention"] == 2
-    assert j["rows"][0]["alert"], "late orders come first"
+    newest_first = [REFS[4], REFS[3], REFS[5], REFS[0], REFS[1], REFS[2]]
+    assert [row["ref"] for row in j["rows"]] == newest_first
+    searched = (await _get(_admin_app(), f"/admin/food-orders/feed?restaurant_id={rid}&q=FOTRACK")).json()
+    assert [row["ref"] for row in searched["rows"]] == newest_first, "a search keeps the same order"
     assert {row["ref"] for row in j["rows"] if row["alert"]} == {REFS[0], REFS[2]}
     assert j["totals"]["delivered_today"] == 1 and j["totals"]["auto_cancelled_today"] == 1
     assert j["totals"]["revenue_today"] == 900.0
     assert j["totals"]["missed_by_restaurant_7d"][0]["name"] == "Track Test Kitchen"
 
     att = (await _get(_admin_app(), f"/admin/food-orders/feed?view=attention&restaurant_id={rid}")).json()
-    assert {row["ref"] for row in att["rows"]} == {REFS[0], REFS[2]}
+    assert [row["ref"] for row in att["rows"]] == [REFS[0], REFS[2]]
     found = (await _get(_admin_app(), f"/admin/food-orders/feed?view=all&q=Rider 3")).json()
     assert [row["ref"] for row in found["rows"]] == [REFS[4]], "search finds orders by rider name"
     cancelled = (await _get(_admin_app(), f"/admin/food-orders/feed?view=cancelled&restaurant_id={rid}")).json()
