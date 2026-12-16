@@ -68,9 +68,12 @@
     .lt-tools { position: absolute; top: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; z-index: 20; }
     .lt-tools button { border: 0; padding: 10px 14px; font-size: 13px; font-weight: 600; color: #0f172a; }
     .lt-tools button.on { background: #1e3a8a; color: #fff; }
-    .lt-legend { position: absolute; left: 12px; bottom: 26px; display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; font-size: 12px; font-weight: 500; z-index: 20; max-width: calc(100% - 90px); }
+    .lt-legend { position: absolute; left: 12px; bottom: 26px; padding: 8px 12px; font-size: 12px; font-weight: 500; z-index: 20; max-width: calc(100% - 90px); }
     .lt-legend span { display: inline-flex; align-items: center; gap: 6px; }
     .lt-legend i { width: 10px; height: 10px; border-radius: 50%; }
+    .lt-legend i.n { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; background: #15803d; color: #fff; font-size: 11px; font-style: normal; font-weight: 700; }
+    .lt-legend p { margin: 0 0 6px; font-weight: 700; }
+    .lt-legend .keys { display: flex; flex-wrap: wrap; gap: 6px 12px; }
     .lt-follow { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); border: 0; padding: 9px 16px; font-size: 13px; font-weight: 600; background: #1e3a8a; color: #fff; z-index: 20; }
     .lt-toast { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: #0f172a; color: #fff; font-size: 13px; font-weight: 500; z-index: 30; box-shadow: 0 6px 18px rgba(15,23,42,.35); max-width: 90%; }
 
@@ -89,12 +92,15 @@
     .lt-veh.job .dot { right: -4px; bottom: -2px; background: var(--c); }
     .lt-veh.sel { width: 56px; height: 56px; margin: -28px 0 0 -28px; box-shadow: 0 0 0 5px var(--halo), 0 4px 12px rgba(15,23,42,.4); }
     .lt-veh.sel img { width: 42px; height: 42px; }
-    .lt-veh.lost img { filter: grayscale(1); opacity: .45; }
-    .lt-veh.lost .dot { background: #94a3b8; }
+    .lt-veh.lost .dot { background: #dc2626; }
     .lt-veh.lost.job { border-style: dashed; }
     .lt-veh.off { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
     .lt-veh.off img { width: 26px; height: 26px; filter: grayscale(1); opacity: .5; }
     .lt-veh.off .dot { display: none; }
+    .lt-grp { position: absolute; transform: translate(-50%, -50%); display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: #fff; box-shadow: 0 2px 8px rgba(15,23,42,.4); cursor: pointer; }
+    .lt-grp b { min-width: 28px; height: 28px; padding: 0 7px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .lt-grp .on { background: #15803d; }
+    .lt-grp .in { background: #64748b; }
     .lt-wait { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: #d97706; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35); display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .lt-wait::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #d97706; animation: ltPulse 1.4s ease-out infinite; pointer-events: none; }
     .lt-pin { position: absolute; transform: translate(-50%, -50%); }
@@ -234,21 +240,25 @@
             </div>
             <div class="lt-tools">
                 <button type="button" class="lt-float" id="routesBtn" aria-pressed="true">Routes: On</button>
-                <button type="button" class="lt-float" id="inactiveBtn" aria-pressed="false">Show inactive</button>
+                <button type="button" class="lt-float" id="inactiveBtn" aria-pressed="false">Inactive: Off</button>
                 <button type="button" class="lt-float" id="pauseBtn">Pause</button>
                 <button type="button" class="lt-float" id="fitBtn" title="Show everything on the map">Fit all</button>
                 <button type="button" class="lt-float" id="fullBtn" title="Fullscreen" aria-label="Fullscreen"><i class="fas fa-expand"></i></button>
             </div>
             <button type="button" class="lt-float lt-follow" id="followBtn" hidden>Follow vehicle</button>
             <div class="lt-float lt-legend">
-                <span><i style="background:#2f3fd1"></i>Ride</span>
-                <span><i style="background:#ea6a0a"></i>Food</span>
-                <span><i style="background:#0d9488"></i>Courier</span>
-                <span><i style="background:#7c3aed"></i>Flash</span>
-                <span><i style="background:#db2777"></i>Mart</span>
-                <span><i style="background:#16a34a"></i>Idle driver</span>
-                <span><i style="background:#94a3b8"></i>No signal</span>
-                <span id="legendInactive" hidden><i style="background:#cbd5e1"></i>Inactive</span>
+                <p id="mapCount" hidden></p>
+                <div class="keys">
+                    <span><i style="background:#2f3fd1"></i>Ride</span>
+                    <span><i style="background:#ea6a0a"></i>Food</span>
+                    <span><i style="background:#0d9488"></i>Courier</span>
+                    <span><i style="background:#7c3aed"></i>Flash</span>
+                    <span><i style="background:#db2777"></i>Mart</span>
+                    <span><i style="background:#16a34a"></i>Online</span>
+                    <span><i style="background:#dc2626"></i>Online, no signal</span>
+                    <span id="legendInactive" hidden><i style="background:#94a3b8"></i>Inactive</span>
+                    <span><i class="n">5</i>Vehicles together</span>
+                </div>
             </div>
             <div class="lt-toast" id="ltToast" role="status" hidden></div>
         </section>
@@ -319,6 +329,7 @@
     const JUMP_M = 1000;             // further than this is a gap in the GPS, not driving
     const GLIDE_MIN_MS = 2000, GLIDE_MAX_MS = 14000;
     const CITY_KMH = 25;             // same average the fares use when there is no road route
+    const CITY_ZOOM = 12;            // closer than this, moving vehicles are always drawn one by one
     const COLOMBO = { lat: 6.9271, lng: 79.8612 };
 
     const TYPES = {
@@ -345,6 +356,7 @@
     const panel = $('ltPanel');
     const drivers = new Map();   // id -> driver as last reported
     const vehicles = new Map();  // id -> Vehicle on the map
+    const groups = new Map();    // circles with a number, for vehicles that would cover each other
     const waits = new Map();     // job key -> marker at the pickup of a job nobody has yet
     const lines = new Map();     // job key -> its route lines
     const routes = new Map();    // job key -> { leg, live, trip, version, stage, busy, again, off }
@@ -354,6 +366,7 @@
     let jobs = [];
     let map = null, Vehicle = null, Tag = null;
     let pins = [];
+    let grouped = new Set();     // ids of the drivers inside those circles
     let filter = 'all', sel = null;          // sel: { job: key } or { driver: id }
     let showRoutes = true, showInactive = false, paused = false, following = false;
     let driverTab = 'online', driverSearch = '';
@@ -696,11 +709,87 @@
         if (filter === 'all' || filter === 'driver') return d.is_online || !!job || showInactive;
         return jobs.some(j => j.driver && j.driver.id === d.id && matches(j));
     }
+    // How close two vehicles may be, in pixels, before they share a circle.
+    function reachOf(zoom, online) {
+        if (zoom < CITY_ZOOM) return 56;
+        if (zoom < 16) return online ? 22 : 28;
+        return zoom < 19 ? 12 : 0;
+    }
+    function pixelOf(p, zoom) {
+        const s = Math.sin(p.lat * RAD), size = 256 * Math.pow(2, zoom);
+        return { x: (p.lng + 180) / 360 * size, y: (.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size };
+    }
+    // Vehicles on a job and the chosen one are never put in a circle.
+    function findGroups() {
+        const zoom = map.getZoom() || 0, far = zoom < CITY_ZOOM, chosen = selectedDriverId();
+        const near = (list, g) => {
+            let best = null, reach = g.reach;
+            list.forEach(o => {
+                const gap = o.kind === g.kind ? Math.hypot(o.x - g.x, o.y - g.y) : Infinity;
+                if (gap <= reach) { best = o; reach = gap; }
+            });
+            return best;
+        };
+        const add = (list, g) => {
+            const o = near(list, g);
+            if (!o) { list.push(g); return; }
+            const a = o.members.length, b = g.members.length;
+            o.x = (o.x * a + g.x * b) / (a + b);
+            o.y = (o.y * a + g.y * b) / (a + b);
+            o.members = o.members.concat(g.members);
+        };
+        const first = [], found = [];
+        drivers.forEach(d => {
+            if (!shouldShow(d) || d.id === chosen || jobOf(d.id)) return;
+            if (!far && signalOf(d) === 'moving') return;
+            const reach = reachOf(zoom, d.is_online);
+            if (reach) add(first, { kind: far ? 'all' : d.is_online ? 'on' : 'in', reach, ...pixelOf(d, zoom), members: [d] });
+        });
+        first.sort((a, b) => b.members.length - a.members.length).forEach(g => add(found, g));
+        return found.filter(g => g.members.length > 1);
+    }
+    function syncGroups() {
+        const seen = new Set();
+        grouped = new Set();
+        findGroups().forEach(g => {
+            const n = g.members.length, online = g.members.filter(d => d.is_online);
+            const lost = online.filter(d => signalOf(d) === 'lost').length, idle = n - online.length;
+            const pos = { lat: g.members.reduce((t, d) => t + d.lat, 0) / n, lng: g.members.reduce((t, d) => t + d.lng, 0) / n };
+            const tip = [online.length ? `${online.length} online` + (lost ? ` (${lost} with no signal)` : '') : '', idle ? idle + ' inactive' : ''].filter(Boolean).join(', ');
+            const html = `<div class="lt-grp" title="${tip}. Click to zoom in.">${online.length ? `<b class="on">${num(online.length)}</b>` : ''}${idle ? `<b class="in">${num(idle)}</b>` : ''}</div>`;
+            const key = [pos.lat.toFixed(5), pos.lng.toFixed(5), html].join();
+            g.members.forEach(d => grouped.add(d.id));
+            seen.add(key);
+            const ids = g.members.map(d => d.id);
+            if (groups.has(key)) { groups.get(key).ids = ids; return; }
+            const tag = new Tag(pos, html, online.length ? 15 : 6, () => openGroup(tag.ids));
+            tag.ids = ids;
+            groups.set(key, tag);
+            tag.setMap(map);
+        });
+        groups.forEach((tag, key) => { if (!seen.has(key)) { tag.setMap(null); groups.delete(key); } });
+    }
+    function openGroup(ids) {
+        const was = map.getZoom();
+        setFollow(false);
+        boundsOf(ids.map(id => drivers.get(id)).filter(has).map(d => ({ lat: d.lat, lng: d.lng })), 19);
+        google.maps.event.addListenerOnce(map, 'idle', () => { if (map.getZoom() <= was) map.setZoom(was + 2); });
+    }
+    function renderCount() {
+        const el = $('mapCount');
+        el.hidden = !everLoaded || (filter !== 'all' && filter !== 'driver');
+        const wanted = [...drivers.values()].filter(d => !d.extra && (d.is_online || showInactive));
+        const none = wanted.filter(d => !has(d)).length;
+        el.textContent = `${num(wanted.length - none)} of ${num(wanted.length)} ${showInactive ? '' : 'online '}drivers on the map` +
+            (none ? `, ${num(none)} ${none === 1 ? 'has' : 'have'} no location yet` : '');
+    }
     function syncVehicles() {
+        renderCount();
         if (!map) return;
+        syncGroups();
         drivers.forEach(d => {
             let v = vehicles.get(d.id);
-            if (!shouldShow(d)) {
+            if (!shouldShow(d) || grouped.has(d.id)) {
                 if (v) { movers.delete(v); v.setMap(null); vehicles.delete(d.id); }
                 return;
             }
@@ -860,8 +949,9 @@
     // Opening on the whole country makes every vehicle look parked (a pixel is 600 m), so
     // start where most of them are and leave the rest to "Fit all".
     function busiestArea() {
-        const pts = [];
-        drivers.forEach(d => { if (has(d) && d.is_online && signalOf(d) !== 'lost') pts.push({ lat: d.lat, lng: d.lng }); });
+        const online = [...drivers.values()].filter(d => has(d) && d.is_online);
+        const live = online.filter(d => signalOf(d) !== 'lost');
+        const pts = (live.length ? live : online).map(d => ({ lat: d.lat, lng: d.lng }));
         jobPoints(jobs).forEach(p => pts.push(p));
         let best = [];
         pts.forEach(p => {
@@ -1279,8 +1369,9 @@
             if (paused) return;
             renderLive();
             const v = vehicles.get(d.id);
-            if (wasOnline !== cur.is_online || !v) { renderAll(); renderAllDrivers(); }
-            else if (was !== signalOf(cur)) { v.dress(); renderPanel(); }
+            if (wasOnline !== cur.is_online || (!v && !grouped.has(d.id))) { renderAll(); renderAllDrivers(); }
+            else if (was !== signalOf(cur)) { syncVehicles(); renderPanel(); }
+            else if (!v) syncVehicles();
         } else if (event === 'driver_status_update') {
             const cur = drivers.get(d.id);
             if (!cur) { loadFeedSoon(); return; }
@@ -1307,7 +1398,7 @@
             });
             if (j) fillJob(j);
         }
-        if (beat % 10 === 0) { vehicles.forEach(v => v.dress()); renderPanel(); }
+        if (beat % 10 === 0) { syncVehicles(); renderPanel(); }
     }, 1000);
     document.addEventListener('visibilitychange', () => {
         if (document.hidden || paused) return;
@@ -1448,7 +1539,7 @@
     });
     $('inactiveBtn').addEventListener('click', () => {
         showInactive = !showInactive;
-        $('inactiveBtn').textContent = showInactive ? 'Hide inactive' : 'Show inactive';
+        $('inactiveBtn').textContent = 'Inactive: ' + (showInactive ? 'On' : 'Off');
         $('inactiveBtn').setAttribute('aria-pressed', showInactive);
         $('legendInactive').hidden = !showInactive;
         if (showInactive && filter !== 'all' && filter !== 'driver') setFilter('all');
@@ -1463,7 +1554,7 @@
     });
     $('fitBtn').addEventListener('click', () => {
         setFollow(false);
-        const all = [...vehicles.values()].map(v => v.pos).concat([...waits.values()].map(w => w.pos));
+        const all = [...drivers.values()].filter(shouldShow).map(d => ({ lat: d.lat, lng: d.lng })).concat([...waits.values()].map(w => w.pos));
         if (all.length) boundsOf(all, 15); else busiestArea();
     });
     $('fullBtn').addEventListener('click', () => {
@@ -1485,6 +1576,7 @@
             center: COLOMBO, zoom: 13, mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
             clickableIcons: false, gestureHandling: 'greedy', minZoom: 7,  // Sri Lanka, not the whole world
         });
+        map.addListener('zoom_changed', syncVehicles);
         map.addListener('dragstart', () => { if (following) setFollow(false); });
         const layer = sat => {
             map.setMapTypeId(sat ? 'hybrid' : 'roadmap');
