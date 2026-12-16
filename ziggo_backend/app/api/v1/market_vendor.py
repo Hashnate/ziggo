@@ -871,7 +871,8 @@ async def _broadcast_market_to_riders(
     customer_user: User,
     items_count: int,
     delivery_fee: Decimal,
-) -> None:
+) -> list:
+    """Offer the order to the nearest delivery rider. Returns the drivers it was offered to."""
     async def _alert_vendor(msg: str) -> None:
         """Tell the merchant their broadcast couldn't reach anyone, so they
         know the order is stuck and can retry / contact support."""
@@ -904,7 +905,7 @@ async def _broadcast_market_to_riders(
             fcm=False,
         )
         await _alert_vendor("Vendor location is missing — set lat/lng in profile.")
-        return
+        return []
 
     nearby = await find_all_nearby_drivers(
         db,
@@ -971,6 +972,32 @@ async def _broadcast_market_to_riders(
         await _alert_vendor(
             "No riders are online within 10km of your stall. Try again in a few minutes."
         )
+    return nearby
+
+
+async def resend_market_order(db: AsyncSession, o: MarketOrder, v: MarketVendor) -> list:
+    """Offer an order that is ready but has no rider to the nearest rider again, for the
+    store and for the admin panel. Returns the drivers it was offered to; the caller
+    commits."""
+    if o.status != MarketOrderStatus.READY_FOR_PICKUP:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Order must be READY_FOR_PICKUP to rebroadcast (current: {o.status.value})",
+        )
+    if o.driver_id is not None:
+        raise HTTPException(status_code=400, detail="A rider has already accepted this order.")
+
+    cq = await db.execute(
+        select(User).join(Customer, Customer.user_id == User.id).where(Customer.id == o.customer_id)
+    )
+    cust_user = cq.scalars().first()
+    if cust_user is None:
+        return []
+    items_q = await db.execute(select(MarketOrderItem).where(MarketOrderItem.order_id == o.id))
+    items_count = sum(i.quantity for i in items_q.scalars().all()) or 1
+    return await _broadcast_market_to_riders(
+        db, o, v, cust_user, items_count, Decimal(str(o.delivery_fee or 0))
+    )
 
 
 @router.post("/orders/{order_id}/rebroadcast")
@@ -984,33 +1011,7 @@ async def rebroadcast_to_riders(
     found no riders in range (e.g. vendor just opened, or all riders were
     offline at the time). Errors if the order has already been claimed."""
     v, o = await _load_owner_scoped_order(db, user, order_id)
-    if o.status != MarketOrderStatus.READY_FOR_PICKUP:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Order must be READY_FOR_PICKUP to rebroadcast (current: {o.status.value})",
-        )
-    if o.driver_id is not None:
-        raise HTTPException(
-            status_code=400,
-            detail="A rider has already accepted this order.",
-        )
-
-    cq = await db.execute(select(Customer).where(Customer.id == o.customer_id))
-    c = cq.scalars().first()
-    cust_user: Optional[User] = None
-    if c:
-        uq = await db.execute(select(User).where(User.id == c.user_id))
-        cust_user = uq.scalars().first()
-
-    items_q = await db.execute(
-        select(MarketOrderItem).where(MarketOrderItem.order_id == o.id)
-    )
-    items_count = sum(i.quantity for i in items_q.scalars().all()) or 1
-
-    if cust_user is not None:
-        await _broadcast_market_to_riders(
-            db, o, v, cust_user, items_count, Decimal(str(o.delivery_fee or 0))
-        )
+    await resend_market_order(db, o, v)
     await db.commit()
     return {"ok": True, "status": o.status.value}
 

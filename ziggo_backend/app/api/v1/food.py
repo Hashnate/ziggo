@@ -159,13 +159,14 @@ async def _broadcast_to_riders(
     items_count: int,
     delivery_fee: Decimal,
     trigger: str = "ready",
-) -> None:
-    """Broadcast a food order to every nearby online rider.
+) -> list:
+    """Broadcast a food order to every nearby online rider. Returns the drivers it was
+    offered to.
 
-    Called from three places:
+    Called from:
       • the legacy shim in create_food_order (restaurant has no owner)
       • restaurant.py /orders/{id}/ready (the normal path under P2)
-      • restaurant.py /orders/{id}/rebroadcast
+      • resend_to_riders (the restaurant or an admin sends it again)
     Each call is recorded in food_dispatch_logs (see _log_food_dispatch).
     """
     if r.lat is None or r.lng is None:
@@ -178,7 +179,7 @@ async def _broadcast_to_riders(
             {"food_order_id": order.id, "order_ref": order.order_ref},
             fcm=False,
         )
-        return
+        return []
 
     audit: list = []
     nearby = await find_all_nearby_drivers(
@@ -247,6 +248,33 @@ async def _broadcast_to_riders(
             {"food_order_id": order.id, "order_ref": order.order_ref},
             fcm=False,
         )
+    return nearby
+
+
+async def resend_to_riders(db: AsyncSession, o: "FoodOrder", r: "Restaurant", trigger: str) -> list:
+    """Offer an order that is ready but has no rider to the nearest rider again, for the
+    restaurant and for the admin panel. Returns the drivers it was offered to; the
+    caller commits."""
+    if o.status != FoodOrderStatus.READY_FOR_PICKUP:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Order must be READY_FOR_PICKUP to rebroadcast (current: {o.status.value})",
+        )
+    if o.driver_id is not None:
+        raise HTTPException(status_code=400, detail="A rider has already accepted this order.")
+
+    cq = await db.execute(
+        select(User).join(Customer, Customer.user_id == User.id).where(Customer.id == o.customer_id)
+    )
+    customer_user = cq.scalars().first()
+    if customer_user is None:
+        return []
+    items_q = await db.execute(select(FoodOrderItem).where(FoodOrderItem.order_id == o.id))
+    items = items_q.scalars().all()
+    items_count = sum(i.quantity for i in items) if items else 1
+    return await _broadcast_to_riders(
+        db, o, r, customer_user, items_count, Decimal(str(o.delivery_fee or 0)), trigger=trigger,
+    )
 
 
 def _is_within_hours(opening: Optional[str], closing: Optional[str]) -> bool:

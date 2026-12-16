@@ -9212,10 +9212,7 @@ async def admin_live_tracking(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
-    from .food_tracking import food_live_counts
-
     total, online = await _live_tracking_driver_totals(db)
-    food = await food_live_counts(db)
     return templates.TemplateResponse(
         request,
         "live_tracking.html",
@@ -9225,8 +9222,6 @@ async def admin_live_tracking(
             "total_drivers": total,
             "online_drivers": online,
             "offline_drivers": total - online,
-            "food_deliveries": food["food_deliveries"],
-            "food_waiting_rider": food["food_waiting_rider"],
             "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
         },
     )
@@ -9239,9 +9234,9 @@ async def admin_live_tracking_feed(
 ):
     """JSON feed for the live-tracking page.
 
-    Returns ALL approved drivers (lat/lng may be null) so the page can render
-    every driver in the under-map list, with their online/offline status.
-    The map itself only plots drivers that have a known location.
+    Returns ALL approved drivers (lat/lng may be null) so the page can list and
+    search every driver, with `connected` telling a parked driver from one whose
+    phone is out of reach, and `jobs`: every job on the road (live_jobs.py).
     """
 
     q = await db.execute(
@@ -9264,12 +9259,18 @@ async def admin_live_tracking_feed(
     )
     active_bookings_count = active_q.scalar_one()
 
+    from app.services.ws_manager import manager
     from .food_tracking import driver_jobs, food_live_counts
+    from .live_jobs import job_totals, live_jobs
 
+    now = datetime.now(timezone.utc)
+    connected = await manager.connected_user_ids()
     jobs = await driver_jobs(db)
     food = await food_live_counts(db)
+    on_the_road = await live_jobs(db, now, connected)
 
     return {
+        "jobs": on_the_road,
         "drivers": [
             {
                 "id": d.id,
@@ -9281,6 +9282,7 @@ async def admin_live_tracking_feed(
                 "lng": float(d.current_lng) if d.current_lng is not None else None,
                 "heading": float(d.current_heading) if d.current_heading is not None else 0.0,
                 "is_online": bool(d.is_online),
+                "connected": d.user_id in connected,
                 "last_seen": d.last_location_update.isoformat() if d.last_location_update else None,
                 "driver_type": d.driver_type or "",
                 "job": jobs.get(d.id),
@@ -9294,8 +9296,9 @@ async def admin_live_tracking_feed(
             "active_bookings": active_bookings_count or 0,
             "food_deliveries": food["food_deliveries"],
             "food_waiting_rider": food["food_waiting_rider"],
+            **job_totals(on_the_road),
         },
-        "server_time": datetime.now(timezone.utc).isoformat(),
+        "server_time": now.isoformat(),
     }
 
 

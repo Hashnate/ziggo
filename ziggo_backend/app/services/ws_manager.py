@@ -29,6 +29,12 @@ class WSManager:
             if not self._connections[user_id]:
                 self._connections.pop(user_id, None)
 
+    async def connected_user_ids(self) -> Set[int]:
+        """Users whose app is connected right now. A parked driver sends no GPS (the app
+        only reports movement), so this is what tells parked from out of reach."""
+        async with self._lock:
+            return set(self._connections)
+
     async def send(self, user_id: int, event: str, payload: dict, *, fcm: bool = True) -> dict:
         async with self._lock:
             targets = list(self._connections.get(user_id, ()))

@@ -184,7 +184,8 @@ class FoodDispatchLog(Base):
     status = Column(String(20), nullable=False, default="offered")
     reason = Column(String(255))
     # ready (restaurant marked it ready), new_order (restaurant without an
-    # owner account, sent at once), rebroadcast (restaurant sent it again)
+    # owner account, sent at once), rebroadcast (restaurant sent it again),
+    # admin (sent again from the admin panel)
     trigger = Column(String(20))
     distance_km = Column(DECIMAL(8, 2))
     driver_lat = Column(DECIMAL(10, 7))

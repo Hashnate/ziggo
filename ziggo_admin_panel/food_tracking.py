@@ -5,6 +5,7 @@
 /admin/food-orders/{id}     one order: live map with the rider, timeline,
                             dispatch history, items
 /admin/food-orders/{id}/feed
+/admin/food-orders/{id}/send-to-rider   offer it to the nearest rider again
 
 driver_jobs() tells Live Tracking what each driver is doing right now.
 
@@ -15,7 +16,7 @@ Per-order amounts are shown to every admin, as on the Bookings page; totals
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +69,7 @@ TRIGGERS = {
     "ready": "Restaurant marked it ready",
     "new_order": "Sent at once (restaurant has no owner account)",
     "rebroadcast": "Restaurant sent it again",
+    "admin": "Sent again by Ziggo admin",
 }
 
 
@@ -595,6 +597,28 @@ async def food_order_feed(
             "at": _iso(o.cancelled_at),
         } if o.status == S.CANCELLED else None,
     }
+
+
+@router.post("/food-orders/{order_id}/send-to-rider")
+async def admin_food_order_send_to_rider(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(adminp.current_admin),
+):
+    """Offer an order that has no rider to the nearest free delivery rider again, as the
+    restaurant's "find a rider" does. The rider still has to accept it."""
+    from app.api.v1.food import resend_to_riders
+    from .live_jobs import offered_message
+
+    o = (await db.execute(select(FoodOrder).where(FoodOrder.id == order_id))).scalars().first()
+    r = await db.get(Restaurant, o.restaurant_id) if o and o.restaurant_id else None
+    if o is None or r is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if o.is_self_pickup:
+        raise HTTPException(status_code=400, detail="The customer is collecting this order.")
+    offered = await resend_to_riders(db, o, r, trigger="admin")
+    await db.commit()
+    return JSONResponse({"ok": True, "offered": len(offered), "message": await offered_message(db, offered)})
 
 
 async def driver_jobs(db: AsyncSession) -> dict[int, dict]:

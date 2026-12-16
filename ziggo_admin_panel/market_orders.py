@@ -4,8 +4,9 @@
 /admin/market-orders/feed     JSON for that page (polled)
 /admin/market-orders/{id}     one order: live map, timeline, items, payment
 /admin/market-orders/{id}/feed
+/admin/market-orders/{id}/send-to-rider   offer it to the nearest rider again
 
-Read-only. A Market order is never cancelled automatically, so one the store
+Otherwise read-only. A Market order is never cancelled automatically, so one the store
 doesn't answer stays pending until someone calls the store.
 
 Not recorded for Market orders, so the pages say so instead of guessing: when a
@@ -17,7 +18,7 @@ admins (routes.can_see_business_totals), as on the Food Orders page.
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -391,3 +392,27 @@ async def market_order_feed(
         "rating": {"stars": o.customer_rating, "feedback": o.customer_feedback or ""} if o.customer_rating else None,
         "cancel_reason": (o.cancellation_reason or "") if o.status == S.CANCELLED else None,
     }
+
+
+@router.post("/market-orders/{order_id}/send-to-rider")
+async def admin_market_order_send_to_rider(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(adminp.current_admin),
+):
+    """Offer an order that has no rider to the nearest free delivery rider again, as the
+    store's "find a rider" does. The rider still has to accept it."""
+    from app.api.v1.market_vendor import resend_market_order
+    from .live_jobs import offered_message
+
+    o = (await db.execute(select(MarketOrder).where(MarketOrder.id == order_id))).scalars().first()
+    v = await db.get(MarketVendor, o.vendor_id) if o and o.vendor_id else None
+    if o is None or v is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if o.is_self_pickup:
+        raise HTTPException(status_code=400, detail="The customer is collecting this order.")
+    if o.delivery_mode == "self":
+        raise HTTPException(status_code=400, detail="The store is delivering this order itself.")
+    offered = await resend_market_order(db, o, v)
+    await db.commit()
+    return JSONResponse({"ok": True, "offered": len(offered), "message": await offered_message(db, offered)})

@@ -5,729 +5,1346 @@
 
 {% block head %}
 <style>
-    .pulse-dot {
-        width: 10px; height: 10px; border-radius: 50%;
-        background: #10B981; box-shadow: 0 0 0 0 rgba(16,185,129,0.7);
-        animation: pulseRing 1.5s ease-out infinite;
+    .lt [hidden] { display: none !important; }
+    .lt { color: #0f172a; font-size: 14px; }
+    .lt button { cursor: pointer; }
+    .lt button:focus-visible, .lt a:focus-visible, .lt input:focus-visible { outline: 2px solid #1e3a8a; outline-offset: 2px; }
+    .lt:fullscreen { background: #f5f7fb; padding: 16px; overflow: auto; }
+
+    @keyframes ltPulse { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(2.2); opacity: 0; } }
+    @keyframes ltBlink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+    .lt-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; margin-bottom: 12px; font-size: 13px; font-weight: 600; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .lt-banner.is-stop { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+    .lt-banner a { margin-left: auto; padding: 8px 14px; border-radius: 10px; background: #991b1b; color: #fff; white-space: nowrap; }
+
+    .lt-kpis { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 14px; }
+    .lt-kpi { flex: 1 1 190px; min-width: 0; text-align: left; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #fff; border: 2px solid #e5e9f2; border-radius: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .lt-kpi:hover { border-color: #cbd5e1; }
+    .lt-kpi.on { border-color: #1e3a8a; }
+    .lt-kpi-n { font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1; }
+    .lt-kpi-t { display: flex; flex-direction: column; gap: 2px; line-height: 1.25; min-width: 0; }
+    .lt-kpi-l { font-size: 12px; font-weight: 700; letter-spacing: .06em !important; color: #334155; }
+    .lt-kpi-s { font-size: 12px; color: #64748b; }
+
+    .lt-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .lt-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; border: 1px solid #d9e0ec; background: #fff; font-size: 13px; font-weight: 600; }
+    .lt-chip:hover { border-color: #94a3b8; }
+    .lt-chip.on { background: #1e3a8a; border-color: #1e3a8a; color: #fff; }
+    .lt-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 1.5px #fff; }
+    .lt-chip b { font-weight: 500; opacity: .85; }
+    .lt-live { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid #e5e9f2; background: #fff; border-radius: 999px; font-weight: 500; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .lt-live i { width: 9px; height: 9px; border-radius: 50%; background: #16a34a; animation: ltBlink 1.6s ease-in-out infinite; }
+    .lt-live.is-wait i { background: #d97706; }
+    .lt-live.is-off i { background: #94a3b8; animation: none; }
+
+    .lt-main { display: flex; gap: 16px; align-items: stretch; height: max(520px, calc(100vh - 236px)); }
+    .lt-mapbox { position: relative; flex: 1 1 560px; min-width: 0; border-radius: 18px; overflow: hidden; border: 1px solid #d9e0ec; background: #eef4ea; }
+    #liveMap { position: absolute; inset: 0; }
+    .lt-panel { flex: 0 1 380px; min-width: 300px; background: #fff; border: 1px solid #e5e9f2; border-radius: 18px; overflow: auto; }
+    @media (min-width: 1024px) {
+        .lt-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+        .lt { margin-bottom: -72px; }  /* the page keeps room for a phone's bottom bar */
     }
-    @keyframes pulseRing {
-        0%   { box-shadow: 0 0 0 0 rgba(16,185,129,0.7); }
-        70%  { box-shadow: 0 0 0 10px rgba(16,185,129,0); }
-        100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+    @media (max-width: 1279px) {
+        .lt-kpi { padding: 12px; gap: 10px; }
+        .lt-kpi-n { font-size: 26px; }
+        .lt-kpi-l { font-size: 11px; letter-spacing: .03em !important; }
+        .lt-chip, .lt-live { padding: 7px 11px; font-size: 12px; }
     }
-    .layer-toggle {
-        background: white;
-        border-radius: 12px;
-        box-shadow: 0 4px 14px -4px rgba(15,23,42,0.18);
-        padding: 4px;
-        display: inline-flex;
-        gap: 2px;
+    @media (max-width: 1023px) {
+        .lt-main { flex-direction: column; height: auto; }
+        .lt-mapbox { flex: none; height: 480px; }
+        .lt-panel { flex: none; max-height: 560px; }
+        .lt-live { margin-left: 0; }
     }
-    .layer-toggle button {
-        padding: 6px 14px;
-        font-weight: 800;
-        font-size: 12px;
-        border-radius: 9px;
-        color: #475569;
-    }
-    .layer-toggle button.active {
-        background: #f1f5f9;
-        color: #0f172a;
-    }
-    .map-fab {
-        background: white;
-        border-radius: 12px;
-        box-shadow: 0 4px 14px -4px rgba(15,23,42,0.18);
-        width: 40px; height: 40px;
-        display: flex; align-items: center; justify-content: center;
-        color: #0f172a;
-        cursor: pointer;
-        transition: transform 0.15s ease;
-    }
-    .map-fab:hover { transform: scale(1.05); }
-    /* Hide leaflet attribution corner so the map looks more like the reference */
-    .leaflet-control-attribution { font-size: 9px !important; opacity: 0.7; }
-    #liveMap:fullscreen { background: white; }
-    .leaflet-top.leaflet-left {
-        margin-top: 50px;
-    }
+
+    .lt-float { background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(15,23,42,.15); }
+    .lt-layers { position: absolute; top: 12px; left: 12px; display: flex; gap: 4px; padding: 4px; z-index: 20; }
+    .lt-layers button { border: 0; border-radius: 9px; padding: 8px 14px; font-size: 13px; font-weight: 600; background: #fff; color: #475569; }
+    .lt-layers button.on { background: #e0e7ff; color: #1e3a8a; }
+    .lt-tools { position: absolute; top: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; z-index: 20; }
+    .lt-tools button { border: 0; padding: 10px 14px; font-size: 13px; font-weight: 600; color: #0f172a; }
+    .lt-tools button.on { background: #1e3a8a; color: #fff; }
+    .lt-legend { position: absolute; left: 12px; bottom: 26px; display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; font-size: 12px; font-weight: 500; z-index: 20; max-width: calc(100% - 90px); }
+    .lt-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .lt-legend i { width: 10px; height: 10px; border-radius: 50%; }
+    .lt-follow { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); border: 0; padding: 9px 16px; font-size: 13px; font-weight: 600; background: #1e3a8a; color: #fff; z-index: 20; }
+    .lt-toast { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: #0f172a; color: #fff; font-size: 13px; font-weight: 500; z-index: 30; box-shadow: 0 6px 18px rgba(15,23,42,.35); max-width: 90%; }
+
+    /* Vehicles and pins on the map */
+    .lt-veh { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 50%; will-change: transform; }
+    .lt-veh img { width: 36px; height: 36px; object-fit: contain; transition: transform .35s linear; filter: drop-shadow(0 3px 5px rgba(15,23,42,.45)); pointer-events: none; }
+    .lt-veh .dot { position: absolute; right: 2px; bottom: 2px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; background: #16a34a; box-shadow: 0 1px 3px rgba(15,23,42,.35); }
+    .lt-veh.job { width: 48px; height: 48px; margin: -24px 0 0 -24px; background: rgba(255,255,255,.94); border: 3px solid var(--c); box-shadow: 0 2px 6px rgba(15,23,42,.35); }
+    .lt-veh.job .dot { right: -4px; bottom: -2px; background: var(--c); }
+    .lt-veh.sel { width: 56px; height: 56px; margin: -28px 0 0 -28px; box-shadow: 0 0 0 5px var(--halo), 0 4px 12px rgba(15,23,42,.4); }
+    .lt-veh.sel img { width: 42px; height: 42px; }
+    .lt-veh.lost img { filter: grayscale(1); opacity: .45; }
+    .lt-veh.lost .dot { background: #94a3b8; }
+    .lt-veh.lost.job { border-style: dashed; }
+    .lt-wait { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: #d97706; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .lt-wait::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #d97706; animation: ltPulse 1.4s ease-out infinite; pointer-events: none; }
+    .lt-pin { position: absolute; transform: translate(-50%, -50%); }
+    .lt-pin i { display: block; width: 14px; height: 14px; border-radius: 50%; border: 3px solid #fff; background: var(--c); box-shadow: 0 1px 4px rgba(15,23,42,.5); }
+    .lt-pin b { position: absolute; left: 50%; bottom: 19px; transform: translateX(-50%); padding: 4px 9px; border-radius: 8px; background: var(--c); color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,.3); }
+
+    /* Right panel */
+    .lt-ph { position: sticky; top: 0; background: #fff; z-index: 2; padding: 16px 16px 8px; }
+    .lt-ph h2 { margin: 0; font-size: 16px; font-weight: 700; }
+    .lt-ph .row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .lt-ph .row span { font-size: 12px; color: #64748b; }
+    .lt-ph input { width: 100%; margin-top: 10px; padding: 9px 12px; border: 1px solid #e5e9f2; border-radius: 10px; font-size: 13px; }
+    .lt-seg { display: flex; gap: 4px; padding: 4px; margin-top: 8px; background: #f1f5f9; border-radius: 10px; }
+    .lt-seg button { flex: 1; border: 0; background: transparent; border-radius: 8px; padding: 6px; font-size: 12px; font-weight: 600; color: #475569; }
+    .lt-seg button.on { background: #fff; color: #1e3a8a; box-shadow: 0 1px 2px rgba(15,23,42,.12); }
+    .lt-rows { padding: 0 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+    .lt-row { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; padding: 10px 8px; border: 0; border-radius: 12px; background: #fff; }
+    .lt-row:hover { background: #f1f5ff; }
+    .lt-ico { flex: 0 0 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #f1f5f9; }
+    .lt-ico img { width: 30px; height: 30px; object-fit: contain; }
+    .lt-rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .lt-rt .t { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lt-rt .s { font-size: 12px; color: #64748b; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .lt-rt .why { font-size: 11px; font-weight: 600; color: #b45309; }
+    .lt-pill { align-self: flex-start; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .lt-eta { text-align: right; display: flex; flex-direction: column; line-height: 1.2; white-space: nowrap; }
+    .lt-eta b { font-size: 15px; font-weight: 700; }
+    .lt-eta span { font-size: 11px; color: #64748b; }
+    .lt-empty { padding: 36px 20px; text-align: center; color: #64748b; font-size: 13px; }
+
+    .lt-d { padding: 14px 16px; display: flex; flex-direction: column; gap: 16px; }
+    .lt-d .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .lt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid #e5e9f2; background: #fff; color: #0f172a; font-size: 13px; font-weight: 600; text-align: center; }
+    .lt-btn:hover { border-color: #94a3b8; }
+    .lt-btn.danger { border-color: #fecaca; color: #b91c1c; }
+    .lt-btn.main { background: #1e3a8a; border-color: #1e3a8a; color: #fff; padding: 12px; font-size: 14px; }
+    .lt-btn[disabled] { opacity: .6; cursor: default; }
+    .lt-d .kind { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .lt-d .title { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+    .lt-d .route { font-size: 13px; color: #475569; line-height: 1.45; overflow-wrap: anywhere; }
+    .lt-warn { font-size: 13px; color: #92400e; background: #fef3c7; padding: 10px 12px; border-radius: 10px; font-weight: 500; }
+    .lt-bar { position: relative; height: 8px; border-radius: 999px; background: #e8ecf4; }
+    .lt-bar > div { height: 8px; border-radius: 999px; transition: width .8s linear; }
+    .lt-bar > s { position: absolute; top: -3px; left: 40%; width: 2px; height: 14px; background: #0f172a; }
+    .lt-barl { position: relative; height: 14px; margin-top: 6px; font-size: 11px; color: #64748b; }
+    .lt-barl span { position: absolute; }
+    .lt-boxes { display: flex; gap: 8px; }
+    .lt-boxes > div { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; background: #f5f7fb; }
+    .lt-boxes small { display: block; font-size: 11px; color: #64748b; white-space: nowrap; }
+    .lt-boxes b { font-size: 17px; font-weight: 700; white-space: nowrap; }
+    .lt-step { display: flex; gap: 12px; align-items: flex-start; font-size: 13px; }
+    .lt-step > div { display: flex; flex-direction: column; align-items: center; }
+    .lt-step i { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; }
+    .lt-step s { width: 2px; height: 20px; }
+    .lt-step:last-child s { display: none; }
+    .lt-card { padding: 12px; border: 1px solid #e5e9f2; border-radius: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .lt-who { display: flex; align-items: center; gap: 12px; }
+    .lt-who .lt-ico { flex-basis: 44px; height: 44px; }
+    .lt-who .lt-ico img { width: 38px; height: 38px; }
+    .lt-who div { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
+    .lt-who b { font-weight: 600; }
+    .lt-who span { font-size: 12px; color: #64748b; }
+    .lt-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+    .lt-acts > * { flex: 1 1 130px; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="lt" id="ltRoot">
+    <div class="lt-banner" id="ltBanner" role="status" hidden><i class="fas fa-triangle-exclamation"></i><span id="ltBannerText"></span><a href="/admin/login" id="ltBannerLogin" hidden>Log in again</a></div>
 
-    <!-- Header Controls -->
-    <div class="flex justify-end items-center gap-3">
-        <span class="pulse-dot"></span>
-        <span class="text-xs font-black text-emerald-600 uppercase tracking-wider">Live Feed Active</span>
-        <span class="text-xs text-ziggo-muted font-bold">
-            · <span id="liveOnlineLabel">{{ online_drivers|num }}</span> Online ·
-            Updated <span id="liveUpdated">--:--:--</span>
-        </span>
+    <section class="lt-kpis" aria-label="Live summary">
+        <button type="button" class="lt-kpi" data-pick="driver">
+            <span class="lt-kpi-n" style="color:#16a34a" id="statOnline">{{ online_drivers|num }}</span>
+            <span class="lt-kpi-t"><span class="lt-kpi-l">DRIVERS ONLINE</span><span class="lt-kpi-s"><span id="statOffline">{{ offline_drivers|num }}</span> offline of <span id="statTotal">{{ total_drivers|num }}</span></span></span>
+        </button>
+        <button type="button" class="lt-kpi" data-pick="ride">
+            <span class="lt-kpi-n" style="color:#2f3fd1" id="statRides">–</span>
+            <span class="lt-kpi-t"><span class="lt-kpi-l">ACTIVE RIDES</span><span class="lt-kpi-s" id="statRidesSub">live on the map</span></span>
+        </button>
+        <button type="button" class="lt-kpi" data-pick="food">
+            <span class="lt-kpi-n" style="color:#ea6a0a" id="statFood">–</span>
+            <span class="lt-kpi-t"><span class="lt-kpi-l">FOOD DELIVERIES</span><span class="lt-kpi-s" id="statFoodSub">all riders assigned</span></span>
+        </button>
+        <button type="button" class="lt-kpi" data-pick="parcel">
+            <span class="lt-kpi-n" style="color:#0d9488" id="statParcels">–</span>
+            <span class="lt-kpi-t"><span class="lt-kpi-l">COURIER + FLASH</span><span class="lt-kpi-s" id="statParcelsSub">parcels and express</span></span>
+        </button>
+        <button type="button" class="lt-kpi" data-pick="alert">
+            <span class="lt-kpi-n" style="color:#d97706" id="statAttention">–</span>
+            <span class="lt-kpi-t"><span class="lt-kpi-l">NEEDS ATTENTION</span><span class="lt-kpi-s" id="statAttentionSub">nothing waiting</span></span>
+        </button>
+    </section>
+
+    <div class="lt-chips">
+        <span id="ltChips" style="display:contents"></span>
+        <span class="lt-live is-wait" id="ltLive"><i></i><span id="ltLiveText">Connecting…</span></span>
     </div>
 
-    <!-- Stat cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5">
-            <span class="text-xl font-black text-ziggo-ink leading-none" id="statOnline">{{ online_drivers|num }}</span>
-            <span class="pulse-dot"></span>
-            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Drivers Online</span>
-        </div>
-        <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5">
-            <span class="text-xl font-black text-ziggo-ink leading-none" id="statOffline">{{ offline_drivers|num }}</span>
-            <span class="w-2.5 h-2.5 rounded-full bg-gray-300"></span>
-            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Drivers Offline</span>
-        </div>
-        <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5">
-            <span class="text-xl font-black text-ziggo-ink leading-none" id="statTotal">{{ total_drivers|num }}</span>
-            <i class="fas fa-car text-ziggo"></i>
-            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Total Drivers</span>
-        </div>
-        <a href="/admin/food-orders" class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5 hover:border-orange-300 transition" title="Riders carrying a food order now">
-            <span class="text-xl font-black text-ziggo-ink leading-none" id="statFood">{{ food_deliveries|num }}</span>
-            <i class="fas fa-hamburger text-orange-500"></i>
-            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Food Deliveries</span>
-        </a>
-        <a href="/admin/food-orders?view=active" class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm p-3 flex items-center gap-2.5 hover:border-red-300 transition" title="Food orders ready at the restaurant that no rider has accepted">
-            <span class="text-xl font-black leading-none {% if food_waiting_rider %}text-red-600{% else %}text-ziggo-ink{% endif %}" id="statFoodWaiting">{{ food_waiting_rider|num }}</span>
-            <i class="fas fa-hourglass-half text-red-500"></i>
-            <span class="text-[11px] font-black text-ziggo-muted uppercase tracking-wider">Food Waiting for Rider</span>
-        </a>
+    <div class="lt-main">
+        <section class="lt-mapbox" aria-label="Live map">
+            <div id="liveMap"></div>
+            <div class="lt-float lt-layers">
+                <button type="button" id="layerMap" class="on">Map</button>
+                <button type="button" id="layerSat">Satellite</button>
+            </div>
+            <div class="lt-tools">
+                <button type="button" class="lt-float" id="routesBtn" aria-pressed="true">Routes: On</button>
+                <button type="button" class="lt-float" id="pauseBtn">Pause</button>
+                <button type="button" class="lt-float" id="fitBtn" title="Show everything on the map">Fit all</button>
+                <button type="button" class="lt-float" id="fullBtn" title="Fullscreen" aria-label="Fullscreen"><i class="fas fa-expand"></i></button>
+            </div>
+            <button type="button" class="lt-float lt-follow" id="followBtn" hidden>Follow vehicle</button>
+            <div class="lt-float lt-legend">
+                <span><i style="background:#2f3fd1"></i>Ride</span>
+                <span><i style="background:#ea6a0a"></i>Food</span>
+                <span><i style="background:#0d9488"></i>Courier</span>
+                <span><i style="background:#7c3aed"></i>Flash</span>
+                <span><i style="background:#db2777"></i>Mart</span>
+                <span><i style="background:#16a34a"></i>Idle driver</span>
+                <span><i style="background:#94a3b8"></i>No signal</span>
+            </div>
+            <div class="lt-toast" id="ltToast" role="status" hidden></div>
+        </section>
+        <aside class="lt-panel" id="ltPanel" aria-label="Jobs"><div class="lt-empty">Loading…</div></aside>
     </div>
 
-    <!-- Map -->
-    <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm overflow-hidden">
-        <div id="mapWrap" class="relative">
-            <div id="liveMap" style="height: 600px; min-height: 480px;"></div>
-
-            <!-- Top-left Map / Satellite toggle -->
-            <div class="absolute top-3 left-3 z-[400] layer-toggle">
-                <button id="layerMap" class="active" type="button">Map</button>
-                <button id="layerSat" type="button">Satellite</button>
+    <div id="ltCancelModal" class="fixed inset-0 bg-black/50 z-[2500] hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="ltCancelTitle">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div>
+                <h3 class="text-base font-bold" id="ltCancelTitle">Cancel job</h3>
+                <p class="text-xs text-ziggo-muted mt-1" id="ltCancelWho"></p>
             </div>
-
-            <!-- Top-right action buttons -->
-            <div class="absolute top-3 right-3 z-[400] flex flex-col gap-2">
-                <button id="fitAllBtn" type="button" class="map-fab" title="Fit all drivers">
-                    <i class="fas fa-expand-arrows-alt"></i>
-                </button>
-                <button id="fullscreenBtn" type="button" class="map-fab" title="Toggle fullscreen">
-                    <i class="fas fa-expand"></i>
-                </button>
+            <p class="lt-warn">The customer and the driver are told straight away. This can't be undone.</p>
+            <label class="block text-xs font-bold">Reason
+                <select id="ltCancelPreset" class="w-full mt-1.5 px-3 py-2.5 border border-slate-200 rounded-xl text-xs bg-white">
+                    <option>Customer requested cancellation via support</option>
+                    <option>Driver requested cancellation / unable to reach customer</option>
+                    <option>Driver vehicle breakdown / stuck in heavy traffic</option>
+                    <option>Customer no-show / unreachable at pickup</option>
+                    <option>Duplicate or test booking</option>
+                    <option>Operational decision by Ziggo Admin</option>
+                    <option value="other">Other (write a reason)</option>
+                </select>
+            </label>
+            <textarea id="ltCancelCustom" rows="2" maxlength="255" placeholder="Write the reason" class="w-full p-2.5 border border-slate-200 rounded-xl text-xs" hidden></textarea>
+            <p id="ltCancelError" class="text-xs text-red-600 font-semibold" hidden></p>
+            <div class="flex justify-end gap-2">
+                <button type="button" class="lt-btn" id="ltCancelKeep">Keep job</button>
+                <button type="button" class="lt-btn danger" id="ltCancelGo">Cancel job</button>
             </div>
-        </div>
-    </div>
-
-    <!-- All drivers list -->
-    <div class="bg-white rounded-2xl border border-ziggo-line shadow-soft-sm overflow-hidden">
-        <div class="px-6 py-4 border-b border-ziggo-line flex items-center justify-between flex-wrap gap-3">
-            <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-xl bg-blue-100 text-ziggo flex items-center justify-center">
-                    <i class="fas fa-users"></i>
-                </div>
-                <div>
-                    <h3 class="text-base font-black text-ziggo-ink">All Drivers</h3>
-                    <p class="text-[11px] text-ziggo-muted font-bold">
-                        <span id="listOnlineCount">{{ online_drivers|num }}</span> active · <span id="listOfflineCount">{{ offline_drivers|num }}</span> inactive
-                    </p>
-                </div>
-            </div>
-            <div class="flex items-center gap-2">
-                <input type="text" id="driverSearch" placeholder="Search by name, plate, phone…"
-                       class="px-3 py-2 rounded-xl border border-ziggo-line text-sm w-64 focus:outline-none focus:border-ziggo">
-                <div class="layer-toggle">
-                    <button data-filter="all" class="active" type="button">All</button>
-                    <button data-filter="online" type="button">Active</button>
-                    <button data-filter="offline" type="button">Inactive</button>
-                    <button data-filter="food" type="button">🍔 Food</button>
-                </div>
-            </div>
-        </div>
-        <div id="driversGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 p-6">
-            <!-- cards filled in by JS -->
-        </div>
-        <div id="driversEmpty" class="p-12 text-center hidden">
-            <i class="fas fa-users text-3xl text-ziggo-faint mb-3"></i>
-            <p class="text-ziggo-muted font-bold">No drivers match.</p>
         </div>
     </div>
 </div>
+{% endblock %}
 
+{% block scripts %}
 <script>
-    var map;
-    var markers = new Map();
-    var infoWindow;
-    var HTMLMarker;
+(function () {
+    'use strict';
 
-    window.gm_authFailure = function() {
-        var mapEl = document.getElementById('map');
-        if (mapEl) {
-            mapEl.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:12px;color:#6b7280;">' +
-                '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" /></svg>' +
-                '<p style="font-weight:700;font-size:14px;margin:0;">Map unavailable</p>' +
-                '<p style="font-size:12px;margin:0;text-align:center;max-width:260px;">Google Maps API key is missing or invalid. Configure <strong>GOOGLE_MAPS_API_KEY</strong> in your .env file.</p>' +
-                '</div>';
-        }
+    const FEED_MS = 15000;           // jobs; positions arrive on the WebSocket in between
+    const FEED_FALLBACK_MS = 5000;   // while the WebSocket is down
+    const MOVING_S = 40;             // the app sends GPS only while it moves, every 10 s or so
+    const LOST_S = 180;              // not connected and no GPS for this long: no signal
+    const JUMP_M = 1000;             // further than this is a gap in the GPS, not driving
+    const GLIDE_MIN_MS = 2000, GLIDE_MAX_MS = 14000;
+    const CITY_KMH = 25;             // same average the fares use when there is no road route
+    const COLOMBO = { lat: 6.9271, lng: 79.8612 };
+
+    const TYPES = {
+        ride:    { label: 'Rides',   color: '#2f3fd1', tint: '#e0e5ff', ink: '#2330a8', icon: 'M5 17h14M6 17l1.5-6h9L18 17M7 17v2M17 17v2M9 14h.01M15 14h.01' },
+        food:    { label: 'Food',    color: '#ea6a0a', tint: '#ffedd5', ink: '#9a3c05', icon: 'M7 3v8a2 2 0 0 0 2 2v8M7 7h4M11 3v8M17 3c-2 2-3 5-3 8h3v10' },
+        courier: { label: 'Courier', color: '#0d9488', tint: '#ccfbf1', ink: '#0b5e56', icon: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8' },
+        flash:   { label: 'Flash',   color: '#7c3aed', tint: '#ede9fe', ink: '#5b21b6', icon: 'M13 2L4 14h7l-1 8 9-12h-7z' },
+        mart:    { label: 'Mart',    color: '#db2777', tint: '#fce7f3', ink: '#9d174d', icon: 'M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2' },
+    };
+    const PHASE = {
+        waiting:   { bg: '#fef3c7', fg: '#92400e' },
+        to_pickup: { bg: '#e0f2fe', fg: '#075985' },
+        at_pickup: { bg: '#e0f2fe', fg: '#075985' },
+        to_drop:   { bg: '#dcfce7', fg: '#166534' },
+    };
+    const SIGNAL = {
+        moving:  { label: 'Moving',    bg: '#dcfce7', fg: '#166534' },
+        parked:  { label: 'Parked',    bg: '#e0f2fe', fg: '#075985' },
+        lost:    { label: 'No signal', bg: '#fee2e2', fg: '#991b1b' },
+        offline: { label: 'Offline',   bg: '#e8ecf4', fg: '#334155' },
     };
 
-    function initMap() {
-        HTMLMarker = class extends google.maps.OverlayView {
-            constructor(latlng, html, onClick) {
-                super();
-                this.latlng = latlng;
-                this.html = html;
-                this.onClick = onClick;
-                this.div = null;
-            }
-            onAdd() {
-                this.div = document.createElement('div');
-                this.div.style.position = 'absolute';
-                this.div.style.cursor = 'pointer';
-                this.div.style.zIndex = '99999';
-                this.div.innerHTML = this.html;
-                if (this.onClick) {
-                    this.div.addEventListener('click', this.onClick);
-                }
-                const panes = this.getPanes();
-                panes.overlayMouseTarget.appendChild(this.div);
-            }
-            draw() {
-                const projection = this.getProjection();
-                if (!projection) return;
-                const position = projection.fromLatLngToDivPixel(this.latlng);
-                if (position) {
-                    this.div.style.left = (position.x - 20) + 'px';
-                    this.div.style.top = (position.y - 20) + 'px';
-                }
-            }
-            onRemove() {
-                if (this.div) {
-                    this.div.parentNode.removeChild(this.div);
-                    this.div = null;
-                }
-            }
-            setPosition(latlng) {
-                this.latlng = latlng;
-                this.draw();
-            }
-            setHtml(html) {
-                this.html = html;
-                if (this.div) this.div.innerHTML = html;
-            }
-        };
+    const $ = id => document.getElementById(id);
+    const panel = $('ltPanel');
+    const drivers = new Map();   // id -> driver as last reported
+    const vehicles = new Map();  // id -> Vehicle on the map
+    const waits = new Map();     // job key -> marker at the pickup of a job nobody has yet
+    const lines = new Map();     // job key -> its route lines
+    const routes = new Map();    // job key -> { sig, leg, live, trip } from the server
+    const movers = new Set();
+    const firstSeenLeft = new Map();
 
-        map = new google.maps.Map(document.getElementById('liveMap'), {
-            center: {lat: 6.9271, lng: 79.8612},
-            zoom: 13,
-            mapTypeControl: false,
-            streetViewControl: false
-        });
+    let jobs = [];
+    let map = null, Vehicle = null, Tag = null;
+    let pins = [];
+    let filter = 'all', sel = null;          // sel: { job: key } or { driver: id }
+    let showRoutes = true, paused = false, following = false;
+    let driverTab = 'online', driverSearch = '';
+    let clockOffset = 0, lastUpdate = null;
+    let wsUp = false, feedOk = true, loggedOut = false, everLoaded = false, opened = false;
 
-        infoWindow = new google.maps.InfoWindow();
+    // ---------- small helpers ----------
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const num = n => window.fmtNum ? window.fmtNum(n) : String(n);
+    const svg = (d, color, size) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"></path></svg>`;
+    const has = p => !!p && p.lat != null && p.lng != null;
+    const serverNow = () => Date.now() + clockOffset;
 
-        const layerMapBtn = document.getElementById('layerMap');
-        const layerSatBtn = document.getElementById('layerSat');
-        layerMapBtn.addEventListener('click', () => {
-            map.setMapTypeId(google.maps.MapTypeId.ROADMAP);
-            layerMapBtn.classList.add('active'); layerSatBtn.classList.remove('active');
-        });
-        layerSatBtn.addEventListener('click', () => {
-            map.setMapTypeId(google.maps.MapTypeId.SATELLITE);
-            layerSatBtn.classList.add('active'); layerMapBtn.classList.remove('active');
-        });
-
-        document.getElementById('fitAllBtn').addEventListener('click', () => {
-            const bounds = new google.maps.LatLngBounds();
-            let count = 0;
-            for (const m of markers.values()) {
-                bounds.extend(m.latlng);
-                count++;
-            }
-            if (count > 0) {
-                map.fitBounds(bounds);
-            }
-        });
-
-        document.getElementById('fullscreenBtn').addEventListener('click', () => {
-            const el = document.getElementById('liveMap');
-            if (!document.fullscreenElement) {
-                el.requestFullscreen?.();
-            } else {
-                document.exitFullscreen?.();
-            }
-        });
-
-        loadInitial().then(openWs);
+    function ageS(iso) {
+        const t = iso ? Date.parse(iso) : NaN;
+        return isNaN(t) ? null : Math.max(0, (serverNow() - t) / 1000);
     }
-
-    function vehicleEmoji(t) {
-        const vt = String(t || '').toLowerCase();
-        if (vt.includes('scooter') || (vt.includes('moto') && !vt.includes('motor'))) return '🛵';
-        if (vt.includes('bike') || vt.includes('motor')) return '🏍️';
-        if (vt.includes('tuk') || vt.includes('three') || vt.includes('auto')) return '🛺';
-        if (vt.includes('van')) return '🚐';
-        if (vt.includes('truck') || vt.includes('lorry') || vt.includes('mover')) return '🚚';
-        return '🚗';
+    function ago(iso) {
+        const s = ageS(iso);
+        if (s == null) return 'never';
+        if (s < 60) return 'just now';
+        if (s < 3600) return Math.floor(s / 60) + ' min ago';
+        if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+        const d = Math.floor(s / 86400);
+        return d + (d === 1 ? ' day ago' : ' days ago');
     }
-
-    function formatTime(iso) {
-        try {
-            const d = iso ? new Date(iso) : new Date();
-            return d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour12: false });
-        } catch (_) {
-            return '--:--:--';
-        }
+    function clock(ms) {
+        return new Date(ms).toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour12: false });
     }
-
-    const driversState = new Map();
-
-    const JOB_ICONS = { food: '🍔', ride: '🚗', parcel: '📦', courier: '📦', mart: '🛒' };
-
-    function jobText(job, short) {
-        if (!job) return '';
-        let what = job.kind === 'food' ? job.label : `${job.kind} · ${job.label}`;
-        if (job.kind === 'food' && !short) what += ` · ${job.restaurant || 'Restaurant'}`;
-        return `${JOB_ICONS[job.kind] || '•'} ${job.ref} · ${what}`;
-    }
-
-    function popupJobHtml(job) {
-        if (!job) return '';
-        const color = job.kind === 'food' ? '#ea580c' : '#1e3a8a';
-        const link = job.url ? `<a href="${job.url}" style="color:${color};font-weight:800;text-decoration:underline;">Track</a>` : '';
-        return `<p style="font-size:11px;color:${color};margin:6px 0 0;font-weight:800;">${escapeHtml(jobText(job))} ${link}</p>`;
-    }
-
-    function popupHtml(d) {
-        return `<div style="font-family: inherit;">
-            <p style="font-weight:900;color:#0f172a;margin:0 0 2px;">${escapeHtml(d.name)}</p>
-            <p style="font-size:11px;color:#475569;margin:0;text-transform:capitalize;">${d.vehicle_type} · ${d.vehicle_number || '—'}</p>
-            <p style="font-size:11px;color:#64748b;margin:4px 0 0;">${d.phone || ''}</p>
-            <p style="font-size:10px;color:${d.is_online ? '#059669' : '#94a3b8'};margin:4px 0 0;font-weight:800;text-transform:uppercase;">
-                ${d.is_online ? '● Online' : '○ Offline'}
-            </p>
-            ${popupJobHtml(d.job)}
-        </div>`;
-    }
-
-    function getVehicleTopAsset(type) {
-        if (!type) return '/static/img/top_car.png';
-        const vt = String(type).toLowerCase();
-        if (vt.includes('scooter') || (vt.includes('moto') && !vt.includes('motor'))) return '/static/img/top_scooter.png';
-        if (vt.includes('bike') || vt.includes('motor')) return '/static/img/top_bike.png';
-        if (vt.includes('tuk') || vt.includes('three') || vt.includes('auto')) return '/static/img/top_tuk.png';
-        if (vt.includes('truck') || vt.includes('lorry') || vt.includes('mover')) return '/static/img/top_truck.png';
+    function vehicleImage(type) {
+        const t = String(type || '').toLowerCase();
+        if (t.includes('scooter') || (t.includes('moto') && !t.includes('motor'))) return '/static/img/top_scooter.png';
+        if (t.includes('bike') || t.includes('motor')) return '/static/img/top_bike.png';
+        if (t.includes('tuk') || t.includes('three') || t.includes('auto')) return '/static/img/top_tuk.png';
+        if (t.includes('truck') || t.includes('lorry') || t.includes('mover')) return '/static/img/top_truck.png';
         return '/static/img/top_car.png';
     }
-
-    function haversineMeters(lat1, lon1, lat2, lon2) {
-        if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return 0;
-        var R = 6371000.0;
-        var toRad = Math.PI / 180;
-        var phi1 = lat1 * toRad;
-        var phi2 = lat2 * toRad;
-        var dphi = (lat2 - lat1) * toRad;
-        var dlam = (lon2 - lon1) * toRad;
-        var a = Math.sin(dphi/2) * Math.sin(dphi/2) +
-                Math.cos(phi1) * Math.cos(phi2) * Math.sin(dlam/2) * Math.sin(dlam/2);
-        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    function vehicleName(type) {
+        const t = String(type || '').replace(/_/g, ' ').trim();
+        return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Vehicle';
+    }
+    function shortPlace(p) {
+        if (!p) return '';
+        if (p.name) return p.name;
+        const parts = String(p.address || '').split(',').map(s => s.trim()).filter(s => s && !/^[A-Z0-9]{4,}\+[A-Z0-9]+/.test(s));
+        return parts.slice(0, 2).join(', ');
+    }
+    function fullPlace(p) { return [p.name, p.address].filter(Boolean).join(', '); }
+    function whatsapp(phone) {
+        let n = String(phone || '').replace(/\D/g, '');
+        if (n.startsWith('0')) n = '94' + n.slice(1);
+        else if (n.length === 9) n = '94' + n;
+        return n ? 'https://wa.me/' + n : '';
     }
 
-    function computeBearing(fromLat, fromLng, toLat, toLng) {
-        if (fromLat == null || fromLng == null || toLat == null || toLng == null) return 0;
-        var toRad = Math.PI / 180;
-        var toDeg = 180 / Math.PI;
-        var lat1 = fromLat * toRad;
-        var lon1 = fromLng * toRad;
-        var lat2 = toLat * toRad;
-        var lon2 = toLng * toRad;
-        var dLon = lon2 - lon1;
-        var y = Math.sin(dLon) * Math.cos(lat2);
-        var x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-        var brng = Math.atan2(y, x) * toDeg;
-        return (brng + 360) % 360;
+    // ---------- geometry (metres) ----------
+    const RAD = Math.PI / 180;
+    function metres(a, b) {
+        const x = (b.lng - a.lng) * Math.cos((a.lat + b.lat) / 2 * RAD), y = b.lat - a.lat;
+        return Math.sqrt(x * x + y * y) * RAD * 6371000;
     }
-
-    const driverAngles = new Map(); // driverId -> cumulative continuous unrolled angle
-
-    function getMarkerHtml(d) {
-        if (d.is_online) {
-            const curAngle = driverAngles.get(d.id) || 0;
-            const onFood = d.job && d.job.kind === 'food';
-            const ring = onFood ? 'border: 3px solid #f97316; border-radius: 50%; background: rgba(255,237,213,0.75);' : '';
-            const badge = onFood ? '<span style="position:absolute;top:-6px;left:-6px;font-size:14px;line-height:1;">🍔</span>' : '';
-            return `<div style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; ${ring}">${badge}
-                <img src="${getVehicleTopAsset(d.vehicle_type)}" style="width: 38px; height: 38px; object-fit: contain; transform: rotate(${curAngle}deg); filter: drop-shadow(0 4px 8px rgba(0,0,0,0.45)); transition: transform 0.5s cubic-bezier(0.25, 0.1, 0.25, 1);" alt="${d.vehicle_type}">
-                <span style="position: absolute; bottom: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: #10B981; border: 1.5px solid white; box-shadow: 0 0 6px rgba(16,185,129,0.9);"></span>
-            </div>`;
+    function bearing(a, b) {
+        return (Math.atan2((b.lng - a.lng) * Math.cos((a.lat + b.lat) / 2 * RAD), b.lat - a.lat) / RAD + 360) % 360;
+    }
+    const between = (a, b, t) => ({ lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t });
+    function makePath(points) {
+        const cum = [0];
+        for (let i = 1; i < points.length; i++) cum.push(cum[i - 1] + metres(points[i - 1], points[i]));
+        return { pts: points, cum, total: cum[cum.length - 1] };
+    }
+    // Nearest point on the path at or after `from` metres along it, within `max` metres.
+    function locate(path, p, max, from) {
+        let best = null;
+        const k = Math.cos(p.lat * RAD);
+        for (let i = 0; i < path.pts.length - 1; i++) {
+            if (path.cum[i + 1] < (from || 0)) continue;
+            const a = path.pts[i], b = path.pts[i + 1];
+            const dx = (b.lng - a.lng) * k, dy = b.lat - a.lat, len = dx * dx + dy * dy;
+            const t = len ? Math.max(0, Math.min(1, ((p.lng - a.lng) * k * dx + (p.lat - a.lat) * dy) / len)) : 0;
+            const at = between(a, b, t), d = metres(p, at);
+            if (d <= max && (!best || d < best.dist)) best = { dist: d, along: path.cum[i] + (path.cum[i + 1] - path.cum[i]) * t, at };
         }
-        return `<div style="width: 34px; height: 34px; border-radius: 10px; background: #64748b; color: white; display: flex; align-items: center; justify-content: center; font-size: 15px; opacity: 0.55; border: 1.5px solid white;">${vehicleEmoji(d.vehicle_type)}</div>`;
+        return best;
+    }
+    function at(path, along) {
+        let i = 0;
+        while (i < path.pts.length - 2 && path.cum[i + 1] < along) i++;
+        const seg = path.cum[i + 1] - path.cum[i];
+        return { i, p: between(path.pts[i], path.pts[i + 1], seg ? Math.max(0, Math.min(1, (along - path.cum[i]) / seg)) : 0) };
+    }
+    function cut(path, a, b) {
+        const out = [at(path, a).p];
+        for (let i = 0; i < path.pts.length; i++) if (path.cum[i] > a && path.cum[i] < b) out.push(path.pts[i]);
+        out.push(at(path, b).p);
+        return out;
     }
 
-    function upsertMarker(d) {
-        const prev = driversState.get(d.id);
-        // Location pushes carry no job: keep the one from the last feed load.
-        d = Object.assign({}, prev || {}, d);
-        driversState.set(d.id, d);
-        if (d.lat == null || d.lng == null) {
-            if (markers.has(d.id)) {
-                markers.get(d.id).setMap(null);
-                markers.delete(d.id);
+    // ---------- what a driver or job is doing ----------
+    function jobOf(driverId) {
+        const mine = jobs.filter(j => j.driver && j.driver.id === driverId);
+        return mine.find(j => !j.queued) || mine[0] || null;
+    }
+    const jobByKey = key => jobs.find(j => j.key === key) || null;
+    function signalOf(d) {
+        if (!d.is_online && !jobOf(d.id)) return 'offline';
+        const age = ageS(d.last_seen);
+        if (age != null && age <= MOVING_S) return 'moving';
+        return d.connected || (age != null && age < LOST_S) ? 'parked' : 'lost';
+    }
+    function signalText(d) {
+        const s = signalOf(d);
+        if (s === 'lost') return 'No signal, last GPS ' + ago(d.last_seen);
+        if (s === 'offline') return d.last_seen ? 'Offline, last seen ' + ago(d.last_seen) : 'Offline';
+        return SIGNAL[s].label;
+    }
+    function matches(j) {
+        if (filter === 'all') return true;
+        if (filter === 'driver') return false;
+        if (filter === 'parcel') return j.type === 'courier' || j.type === 'flash';
+        if (filter === 'alert') return !!j.attention;
+        return j.type === filter;
+    }
+    const visibleJobs = () => jobs.filter(matches);
+    const selectedJob = () => sel && sel.job ? jobByKey(sel.job) : null;
+    function selectedDriverId() {
+        if (!sel) return null;
+        if (sel.driver) return sel.driver;
+        const j = selectedJob();
+        return j && j.driver ? j.driver.id : null;
+    }
+
+    // Where the driver still has to go on this leg, in order.
+    function pointsAhead(j) {
+        const stops = j.stops.filter(s => !s.done);
+        if (j.phase === 'to_pickup') return has(j.pickup) ? [j.pickup] : [];
+        return has(j.drop) ? [...stops, j.drop] : stops;
+    }
+    function shownPosition(driverId) {
+        const v = vehicles.get(driverId);
+        if (v) return v.pos;
+        const d = drivers.get(driverId);
+        return has(d) ? { lat: d.lat, lng: d.lng } : null;
+    }
+    function livePath(j) {
+        const r = routes.get(j.key);
+        if (!r) return null;
+        if (r.leg === 'to_pickup' && j.phase === 'to_pickup') return r.live;
+        if (r.leg === 'to_drop' && j.phase === 'to_drop') return r.live || r.trip;
+        return null;
+    }
+    function straightLength(points) {
+        let m = 0;
+        for (let i = 1; i < points.length; i++) m += metres(points[i - 1], points[i]);
+        return m;
+    }
+    // { left, seconds, share }: metres and time to the next pickup or drop-off, and how
+    // much of this leg is done. null when there is nothing to measure.
+    function legLeft(j) {
+        if ((j.phase !== 'to_pickup' && j.phase !== 'to_drop') || j.queued || !j.driver) return null;
+        const pos = shownPosition(j.driver.id);
+        const ahead = pointsAhead(j);
+        if (!pos || !ahead.length) return null;
+        const path = livePath(j);
+        const on = path && locate(path, pos, 200, 0);
+        if (on) {
+            const left = path.total - on.along;
+            const seconds = path.seconds ? path.seconds * left / (path.total || 1) : left / (CITY_KMH / 3.6);
+            return { left, seconds, share: path.total ? on.along / path.total : 0 };
+        }
+        const left = straightLength([pos, ...ahead]);
+        let total = 0;
+        if (j.phase === 'to_drop' && has(j.pickup)) total = straightLength([j.pickup, ...j.stops, j.drop].filter(has));
+        else if (has(j.start)) total = metres(j.start, j.pickup);
+        const memo = j.key + j.phase;
+        total = Math.max(total, firstSeenLeft.get(memo) || 0, left);
+        firstSeenLeft.set(memo, total);
+        return { left, seconds: left / (CITY_KMH / 3.6), share: total ? 1 - left / total : 0 };
+    }
+    function etaOf(j) {
+        if (j.phase === 'waiting') return { value: '–', unit: 'not started', left: '–' };
+        if (j.phase === 'at_pickup') return { value: 'Now', unit: 'at pickup', left: '–' };
+        if (j.queued) return { value: '–', unit: 'on another trip', left: '–' };
+        const unit = j.phase === 'to_pickup' ? 'to pickup' : 'to drop-off';
+        const d = j.driver && drivers.get(j.driver.id);
+        if (d && signalOf(d) === 'lost') return { value: '–', unit: 'no signal', left: '–' };
+        const l = legLeft(j);
+        if (!l) return { value: '–', unit, left: '–' };
+        return {
+            value: Math.max(1, Math.round(l.seconds / 60)) + ' min', unit,
+            left: l.left >= 950 ? (l.left / 1000).toFixed(1) + ' km' : Math.round(l.left / 10) * 10 + ' m',
+        };
+    }
+    function shareDone(j) {
+        if (j.phase === 'waiting') return 0;
+        if (j.phase === 'at_pickup') return 40;
+        const l = legLeft(j);
+        const s = l ? Math.max(0, Math.min(1, l.share)) : 0;
+        return j.phase === 'to_pickup' ? 40 * s : 40 + 60 * s;
+    }
+
+    // ---------- map objects ----------
+    function defineOverlays() {
+        // A plain HTML element pinned to a point on the map.
+        Tag = class extends google.maps.OverlayView {
+            constructor(pos, html, z, onClick) {
+                super();
+                this.pos = pos; this.html = html; this.z = z; this.onClick = onClick;
             }
+            onAdd() {
+                const box = document.createElement('div');
+                box.innerHTML = this.html;
+                this.el = box.firstElementChild;
+                this.el.style.zIndex = this.z;
+                if (this.onClick) this.el.addEventListener('click', e => { e.stopPropagation(); this.onClick(); });
+                this.getPanes().overlayMouseTarget.appendChild(this.el);
+            }
+            draw() {
+                const proj = this.getProjection();
+                if (!proj || !this.el) return;
+                const p = proj.fromLatLngToDivPixel(new google.maps.LatLng(this.pos.lat, this.pos.lng));
+                if (p) { this.el.style.left = p.x + 'px'; this.el.style.top = p.y + 'px'; }
+            }
+            onRemove() { if (this.el) this.el.remove(); this.el = null; }
+        };
+
+        // A vehicle that drives from each GPS point to the next instead of jumping.
+        Vehicle = class extends Tag {
+            constructor(d) {
+                super({ lat: d.lat, lng: d.lng }, '<div class="lt-veh"><img alt=""><span class="dot"></span></div>', 10, () => pickVehicle(d.id));
+                this.id = d.id;
+                this.angle = Number(d.heading) || 0;
+                this.go = null;
+            }
+            onAdd() {
+                super.onAdd();
+                this.img = this.el.querySelector('img');
+                this.img.style.transform = `rotate(${this.angle}deg)`;
+                this.dress();
+            }
+            dress() {
+                const d = drivers.get(this.id);
+                if (!this.el || !d) return;
+                const job = jobOf(this.id);
+                const type = job && TYPES[job.type];
+                const state = signalOf(d);
+                const on = this.id === selectedDriverId();
+                this.el.className = 'lt-veh' + (job ? ' job' : '') + (on ? ' sel' : '') + (state === 'lost' ? ' lost' : '');
+                const color = type ? type.color : '#16a34a';
+                this.el.style.setProperty('--c', color);
+                this.el.style.setProperty('--halo', color + '55');
+                this.el.style.zIndex = on ? 40 : job ? 20 : 10;
+                this.el.dataset.driver = this.id;
+                const src = vehicleImage(d.vehicle_type);
+                if (this.img.getAttribute('src') !== src) this.img.src = src;
+                this.el.title = [d.name, vehicleName(d.vehicle_type) + ' ' + (d.vehicle_number || ''),
+                                 job ? job.label + ' ' + job.ref + ': ' + job.stage : signalText(d)].join('\n');
+            }
+            face(deg) {
+                const diff = ((deg - this.angle) % 360 + 540) % 360 - 180;
+                if (Math.abs(diff) < 2) return;
+                this.angle += diff;  // the short way round, never a full spin
+                if (this.img) this.img.style.transform = `rotate(${this.angle}deg)`;
+            }
+            jump(p) {
+                this.go = null; movers.delete(this);
+                this.pos = p;
+                this.draw();
+            }
+            drive(to, ms) {
+                const gap = metres(this.pos, to);
+                if (gap < 1) return;
+                if (gap > JUMP_M || document.hidden || !map) { this.jump(to); return; }
+                this.go = { path: makePath(this.road(to, gap)), start: performance.now(), ms };
+                movers.add(this);
+                startTicking();
+            }
+            // Along the job's road when both ends are on it, else straight.
+            road(to, gap) {
+                const job = jobOf(this.id);
+                const path = job && livePath(job);
+                if (path) {
+                    const a = locate(path, this.pos, 45, 0);
+                    const b = a && locate(path, to, 45, a.along);
+                    if (a && b && b.along > a.along && b.along - a.along < gap * 2.5 + 60) return [this.pos, ...cut(path, a.along, b.along)];
+                }
+                return [this.pos, to];
+            }
+            step(ts) {
+                const g = this.go;
+                if (!g) { movers.delete(this); return; }
+                const t = Math.min(1, Math.max(0, (ts - g.start) / g.ms));
+                const here = at(g.path, g.path.total * t);
+                this.pos = here.p;
+                const a = g.path.pts[here.i], b = g.path.pts[here.i + 1];
+                if (g.path.total >= 6 && metres(a, b) >= 2) this.face(bearing(a, b));
+                this.draw();
+                if (t >= 1) { this.go = null; movers.delete(this); }
+            }
+        };
+    }
+
+    let raf = null, lastFrame = 0, lastPan = 0;
+    function startTicking() { if (!raf && !paused) raf = requestAnimationFrame(tick); }
+    function tick(ts) {
+        raf = null;
+        if (paused) return;
+        if (ts - lastFrame >= 33) {
+            lastFrame = ts;
+            [...movers].forEach(v => v.step(ts));
+            keepInView(ts);
+        }
+        if (movers.size) raf = requestAnimationFrame(tick);
+    }
+    function keepInView(ts) {
+        if (!following || ts - lastPan < 1200) return;
+        const v = vehicles.get(selectedDriverId());
+        const proj = v && v.getProjection();
+        if (!proj) return;
+        const p = proj.fromLatLngToContainerPixel(new google.maps.LatLng(v.pos.lat, v.pos.lng));
+        const box = $('liveMap');
+        if (Math.abs(p.x - box.clientWidth / 2) > box.clientWidth * .22 || Math.abs(p.y - box.clientHeight / 2) > box.clientHeight * .22) {
+            lastPan = ts;
+            map.panTo(v.pos);
+        }
+    }
+
+    function shouldShow(d) {
+        if (!has(d)) return false;
+        if (d.id === selectedDriverId()) return true;
+        const job = jobOf(d.id);
+        if (filter === 'all' || filter === 'driver') return d.is_online || !!job;
+        return jobs.some(j => j.driver && j.driver.id === d.id && matches(j));
+    }
+    function syncVehicles() {
+        if (!map) return;
+        drivers.forEach(d => {
+            let v = vehicles.get(d.id);
+            if (!shouldShow(d)) {
+                if (v) { movers.delete(v); v.setMap(null); vehicles.delete(d.id); }
+                return;
+            }
+            if (!v) {
+                v = new Vehicle(d);
+                vehicles.set(d.id, v);
+                v.setMap(map);
+            } else {
+                v.dress();
+            }
+        });
+        vehicles.forEach((v, id) => {
+            if (!drivers.has(id)) { movers.delete(v); v.setMap(null); vehicles.delete(id); }
+        });
+        const waiting = new Map(visibleJobs().concat(selectedJob() || []).filter(j => j.phase === 'waiting' && has(j.pickup)).map(j => [j.key, j]));
+        waits.forEach((m, key) => { if (!waiting.has(key)) { m.setMap(null); waits.delete(key); } });
+        waiting.forEach((j, key) => {
+            if (waits.has(key)) return;
+            const m = new Tag(j.pickup, `<div class="lt-wait" title="${esc(j.label + ' ' + j.ref + ': ' + j.stage)}">${svg(TYPES[j.type].icon, '#fff', 16)}</div>`, 30, () => select({ job: key }));
+            waits.set(key, m);
+            m.setMap(map);
+        });
+    }
+
+    function syncPins() {
+        pins.forEach(p => p.setMap(null));
+        pins = [];
+        const j = selectedJob();
+        if (!map || !j) return;
+        const pin = (p, text, color) => {
+            const t = new Tag(p, `<div class="lt-pin" style="--c:${color}"><i></i><b>${text}</b></div>`, 35);
+            t.setMap(map);
+            pins.push(t);
+        };
+        if (has(j.pickup)) pin(j.pickup, 'Pickup', '#15803d');
+        j.stops.forEach((s, i) => pin(s, 'Stop ' + (i + 1), s.done ? '#94a3b8' : '#475569'));
+        if (has(j.drop)) pin(j.drop, 'Drop-off', '#0f172a');
+    }
+
+    // ---------- route lines ----------
+    const DASH = { path: 'M 0,-1 0,1', strokeWeight: 3, scale: 2.4 };
+    function line(set, name, points, opts) {
+        let l = set[name];
+        if (!points || points.length < 2) {
+            if (l) { l.setMap(null); delete set[name]; }
             return;
         }
-
-        // Heading & rotation resolution with deadband filter (stops stationary spinning)
-        let curAngle = driverAngles.get(d.id) || 0;
-        let targetHeading = curAngle % 360;
-        let moved = false;
-
-        if (prev && prev.lat != null && prev.lng != null) {
-            const dist = haversineMeters(prev.lat, prev.lng, d.lat, d.lng);
-            moved = dist >= 1.2;
-            if (d.heading !== undefined && d.heading !== null && !isNaN(d.heading) && d.heading > 0) {
-                targetHeading = d.heading;
-            } else if (moved && dist >= 3.2) {
-                targetHeading = computeBearing(prev.lat, prev.lng, d.lat, d.lng);
+        const o = {
+            strokeColor: opts.color, strokeWeight: opts.weight, zIndex: opts.z, clickable: false,
+            strokeOpacity: opts.dash ? 0 : opts.opacity,
+            icons: opts.dash ? [{ icon: { ...DASH, strokeColor: opts.color, strokeOpacity: opts.opacity }, offset: '0', repeat: '13px' }] : [],
+        };
+        if (!l) { l = set[name] = new google.maps.Polyline({ map, path: points, ...o }); l._o = JSON.stringify(o); return; }
+        l.setPath(points);
+        if (l._o !== JSON.stringify(o)) { l.setOptions(o); l._o = JSON.stringify(o); }
+    }
+    function drawLines(j, on) {
+        let set = lines.get(j.key);
+        if (!set) lines.set(j.key, set = {});
+        const r = routes.get(j.key);
+        const color = TYPES[j.type].color;
+        const path = livePath(j);
+        const pos = j.driver && !j.queued ? shownPosition(j.driver.id) : null;
+        const trip = r && r.trip ? r.trip.pts : [j.pickup, ...j.stops, j.drop].filter(has);
+        let ahead = null, driven = null, later = null;
+        if (j.phase === 'to_pickup' || j.phase === 'to_drop') {
+            const here = path && pos ? locate(path, pos, 120, 0) : null;
+            if (here) {
+                ahead = [pos, ...cut(path, here.along, path.total).slice(1)];
+                driven = on ? [...cut(path, 0, here.along).slice(0, -1), pos] : null;
+            } else if (path) {
+                ahead = path.pts;
+            } else if (pos) {
+                ahead = [pos, ...pointsAhead(j)];
             }
-        } else if (d.heading !== undefined && d.heading !== null && !isNaN(d.heading)) {
-            targetHeading = d.heading;
         }
+        if (j.phase !== 'to_drop') later = trip;
+        line(set, 'later', later, { color, weight: 3, opacity: on ? .55 : .4, dash: true, z: 4 });
+        line(set, 'driven', driven, { color: '#94a3b8', weight: 4, opacity: .8, z: 5 });
+        line(set, 'ahead', ahead, on
+            ? { color, weight: path ? 6 : 3, opacity: .95, dash: !path, z: 8 }
+            : { color, weight: 3, opacity: .55, dash: true, z: 6 });
+    }
+    function syncLines() {
+        if (!map) return;
+        const chosen = selectedJob();
+        const show = new Map();
+        if (showRoutes) visibleJobs().forEach(j => show.set(j.key, j));
+        if (chosen) show.set(chosen.key, chosen);
+        lines.forEach((set, key) => {
+            if (show.has(key)) return;
+            Object.values(set).forEach(l => l.setMap(null));
+            lines.delete(key);
+        });
+        show.forEach(j => drawLines(j, chosen === j));
+    }
 
-        const angleDiff = (targetHeading - (curAngle % 360) + 540) % 360 - 180;
-        curAngle += angleDiff;
-        driverAngles.set(d.id, curAngle);
-
-        const gLatLng = new google.maps.LatLng(d.lat, d.lng);
-        const htmlContent = getMarkerHtml(d);
-
-        if (markers.has(d.id)) {
-            const m = markers.get(d.id);
-            m.setPosition(gLatLng);
-            m.setHtml(htmlContent);
-            if (infoWindow.getMap() && infoWindow.getPosition().equals(gLatLng)) {
-                infoWindow.setContent(popupHtml(d));
-            }
-        } else {
-            const driverId = d.id;
-            const m = new HTMLMarker(gLatLng, htmlContent, () => {
-                const cur = driversState.get(driverId) || d;
-                infoWindow.setContent(popupHtml(cur));
-                infoWindow.setPosition(m.latlng);
-                infoWindow.open(map);
-            });
-            m.setMap(map);
-            markers.set(d.id, m);
+    // The road route the driver and customer apps already have. It is read from our own
+    // server, which never asks Google for it here, so opening this page costs nothing.
+    async function fetchRoute(j) {
+        if (!j.route_version || j.type === 'food' || j.type === 'mart') return;
+        const sig = j.route_version + j.status;
+        const known = routes.get(j.key);
+        if (known && known.sig === sig) return;
+        routes.set(j.key, { ...(known || {}), sig });
+        try {
+            const r = await fetch(`/admin/bookings/${j.id}/route`, { headers: { Accept: 'application/json' }, redirect: 'manual' });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const data = await r.json();
+            const read = x => {
+                if (!x || !x.points || x.points.length < 2) return null;
+                const p = makePath(x.points.map(([lat, lng]) => ({ lat, lng })));
+                p.seconds = x.duration_s;
+                return p;
+            };
+            routes.set(j.key, { sig, leg: data.leg, live: read(data.route), trip: read(data.trip) });
+            if (!paused) { syncLines(); renderPanel(); }
+        } catch (e) {
+            routes.delete(j.key);  // tried again on the next refresh
         }
     }
 
-    let listFilter = 'all';
-    let listSearch = '';
-
-    function escapeHtml(s) {
-        return String(s ?? '').replace(/[&<>"']/g, c => ({
-            '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-        }[c]));
+    // ---------- view ----------
+    function boundsOf(points, maxZoom) {
+        if (!map || !points.length) return;
+        if (points.length === 1) { map.setCenter(points[0]); map.setZoom(Math.min(maxZoom, 15)); return; }
+        const b = new google.maps.LatLngBounds();
+        points.forEach(p => b.extend(new google.maps.LatLng(p.lat, p.lng)));
+        map.setOptions({ maxZoom });
+        map.fitBounds(b, 60);
+        google.maps.event.addListenerOnce(map, 'idle', () => map.setOptions({ maxZoom: null }));
+    }
+    function jobPoints(list) {
+        const out = [];
+        list.forEach(j => {
+            const pos = j.driver && shownPosition(j.driver.id);
+            if (pos) out.push(pos); else if (has(j.pickup)) out.push(j.pickup);
+        });
+        return out;
+    }
+    // Opening on the whole country makes every vehicle look parked (a pixel is 600 m), so
+    // start where most of them are and leave the rest to "Fit all".
+    function busiestArea() {
+        const pts = [];
+        drivers.forEach(d => { if (has(d) && d.is_online && signalOf(d) !== 'lost') pts.push({ lat: d.lat, lng: d.lng }); });
+        jobPoints(jobs).forEach(p => pts.push(p));
+        let best = [];
+        pts.forEach(p => {
+            const near = pts.filter(q => metres(p, q) < 9000);
+            if (near.length > best.length) best = near;
+        });
+        if (!best.length) { map.setCenter(COLOMBO); map.setZoom(13); return; }
+        boundsOf(best, 15);
+        google.maps.event.addListenerOnce(map, 'idle', () => { if (map.getZoom() < 12) map.setZoom(12); });
     }
 
-    function formatLastSeen(iso) {
-        if (!iso) return 'never';
-        const t = new Date(iso).getTime();
-        if (isNaN(t)) return 'never';
-        const diff = Math.floor((Date.now() - t) / 1000);
-        if (diff < 5) return 'just now';
-        if (diff < 60) return diff + 's ago';
-        if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
-        if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
-        return Math.floor(diff / 86400) + 'd ago';
+    function setFollow(on) {
+        following = on;
+        $('followBtn').hidden = on || !vehicles.has(selectedDriverId());
     }
-
-    function driverMatchesFilter(d) {
-        if (listFilter === 'online' && !d.is_online) return false;
-        if (listFilter === 'offline' && d.is_online) return false;
-        if (listFilter === 'food' && !(d.job && d.job.kind === 'food')) return false;
-        if (listSearch) {
-            const hay = (d.name + ' ' + d.phone + ' ' + d.vehicle_number + ' ' + d.vehicle_type + ' ' + (d.job ? d.job.ref : '')).toLowerCase();
-            if (!hay.includes(listSearch)) return false;
+    function select(what) {
+        sel = what;
+        $('ltToast').hidden = true;
+        renderAll();
+        panel.scrollTop = 0;
+        if (!sel) { setFollow(false); return; }
+        const id = selectedDriverId();
+        const pos = id && shownPosition(id);
+        const job = selectedJob();
+        if (pos) {
+            map && map.setZoom(Math.max(map.getZoom() || 0, 16));
+            map && map.panTo(pos);
+        } else if (job) {
+            boundsOf([job.pickup, ...job.stops, job.drop].filter(has), 16);
         }
+        setFollow(!!pos);
+        const d = id && drivers.get(id);
+        if (!pos && d && !job) toast(d.name + ' has sent no location yet');
+    }
+    function pickVehicle(id) {
+        const j = jobOf(id);
+        select(j ? { job: j.key } : { driver: id });
+    }
+    function setFilter(f) {
+        filter = f;
+        sel = null;
+        setFollow(false);
+        renderAll();
+        panel.scrollTop = 0;
+        if (f === 'all' || f === 'driver') busiestArea();
+        else boundsOf(jobPoints(visibleJobs()), 15);
+    }
+
+    let toastTimer = null;
+    function toast(text) {
+        const el = $('ltToast');
+        el.textContent = text;
+        el.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+    }
+
+    // ---------- cards, chips, status ----------
+    function renderHead() {
+        const n = t => jobs.filter(j => j.type === t).length;
+        const waiting = t => jobs.filter(j => j.type === t && j.phase === 'waiting').length;
+        const alerts = jobs.filter(j => j.attention).length;
+        let online = 0, total = 0;
+        drivers.forEach(d => { if (!d.extra) { total++; if (d.is_online) online++; } });
+        $('statOnline').textContent = num(online);
+        $('statOffline').textContent = num(total - online);
+        $('statTotal').textContent = num(total);
+        $('statRides').textContent = num(n('ride'));
+        $('statRidesSub').textContent = waiting('ride') ? waiting('ride') + ' looking for a driver' : 'live on the map';
+        $('statFood').textContent = num(n('food'));
+        $('statFoodSub').textContent = waiting('food') ? waiting('food') + ' waiting for rider' : 'all riders assigned';
+        $('statParcels').textContent = num(n('courier') + n('flash'));
+        $('statParcelsSub').textContent = n('courier') + n('flash') ? `${n('courier')} courier, ${n('flash')} Flash` : 'parcels and express';
+        $('statAttention').textContent = num(alerts);
+        $('statAttentionSub').textContent = alerts ? 'tap to review' : 'nothing waiting';
+        document.querySelectorAll('.lt-kpi').forEach(b => b.classList.toggle('on', b.dataset.pick === filter));
+
+        const chips = [['all', 'All jobs', jobs.length, '#334155'],
+            ...Object.keys(TYPES).map(t => [t, TYPES[t].label, n(t), TYPES[t].color]),
+            ['driver', 'Drivers online', online, '#16a34a'], ['alert', 'Needs attention', alerts, '#d97706']];
+        setHtml($('ltChips'), chips.map(([key, label, count, dot]) =>
+            `<button type="button" class="lt-chip${filter === key ? ' on' : ''}" data-pick="${key}" aria-pressed="${filter === key}"><i style="background:${dot}"></i>${label} <b>${num(count)}</b></button>`).join(''));
+    }
+    function renderLive() {
+        const el = $('ltLive');
+        let cls = '', text;
+        if (loggedOut) { cls = 'is-off'; text = 'Logged out'; }
+        else if (paused) { cls = 'is-off'; text = 'Paused'; }
+        else if (!wsUp || !feedOk) { cls = 'is-wait'; text = everLoaded ? 'Reconnecting…' : 'Connecting…'; }
+        else text = 'Live · updated ' + (lastUpdate ? clock(lastUpdate) : '--:--:--');
+        el.className = 'lt-live ' + cls;
+        $('ltLiveText').textContent = text;
+
+        const banner = $('ltBanner');
+        banner.hidden = !(loggedOut || !feedOk);
+        banner.classList.toggle('is-stop', loggedOut);
+        $('ltBannerLogin').hidden = !loggedOut;
+        $('ltBannerText').textContent = loggedOut
+            ? 'Your login has expired. ' + (wsUp ? 'Jobs and arrival times are no longer updating.' : 'The map has stopped updating.')
+            : 'Connection lost. These are the last known positions; trying again…';
+    }
+
+    // ---------- right panel ----------
+    function setHtml(el, html) {
+        if (el._html === html) return false;
+        const top = el.scrollTop;
+        el.innerHTML = html;
+        el._html = html;
+        el.scrollTop = top;
         return true;
     }
+    const pill = (text, c) => `<span class="lt-pill" style="background:${c.bg};color:${c.fg}">${esc(text)}</span>`;
 
-    function renderDriversList() {
-        const grid = document.getElementById('driversGrid');
-        const empty = document.getElementById('driversEmpty');
-
-        const all = Array.from(driversState.values()).sort((a, b) => {
-            if (a.is_online !== b.is_online) return a.is_online ? -1 : 1;
-            return a.name.localeCompare(b.name);
-        });
-        const onlineTotal = all.filter(d => d.is_online).length;
-        document.getElementById('listOnlineCount').textContent = onlineTotal;
-        document.getElementById('listOfflineCount').textContent = all.length - onlineTotal;
-
-        const visible = all.filter(driverMatchesFilter);
-        if (visible.length === 0) {
-            grid.innerHTML = '';
-            empty.classList.remove('hidden');
-            return;
-        }
-        empty.classList.add('hidden');
-
-        grid.innerHTML = visible.map(d => {
-            const pillCls = d.is_online
-                ? 'bg-emerald-50 text-emerald-600'
-                : 'bg-gray-100 text-gray-500';
-            const dot = d.is_online
-                ? '<span class="pulse-dot" style="width:8px;height:8px;"></span>'
-                : '<span class="w-2 h-2 rounded-full bg-gray-300"></span>';
-            const focusable = d.lat != null && d.lng != null;
-            return `
-                <div class="border border-ziggo-line rounded-2xl p-4 hover:shadow-soft-sm transition cursor-pointer ${focusable ? '' : 'opacity-90'}"
-                     ${focusable ? `onclick='focusDriver(${d.id})'` : ''}>
-                    <div class="flex items-center gap-3 mb-3">
-                        <div class="w-11 h-11 rounded-xl bg-gray-100 flex items-center justify-center text-xl">
-                            ${vehicleEmoji(d.vehicle_type)}
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <p class="text-sm font-black text-ziggo-ink truncate">${escapeHtml(d.name)}</p>
-                            <p class="text-[11px] text-ziggo-muted truncate">${escapeHtml(d.phone || 'No phone')}</p>
-                        </div>
-                        ${dot}
-                    </div>
-                    <div class="flex items-center justify-between text-[11px] mb-2">
-                        <span class="text-ziggo font-black capitalize">${escapeHtml(d.vehicle_type)} · ${escapeHtml(d.vehicle_number || '—')}</span>
-                        <span class="${pillCls} px-2.5 py-1 rounded-full font-black uppercase tracking-wider">
-                            ${d.is_online ? 'Active' : 'Inactive'}
-                        </span>
-                    </div>
-                    ${jobCardHtml(d)}
-                    <p class="text-[10px] text-ziggo-faint font-bold">
-                        ${d.driver_type === 'delivery' ? '<span class="text-orange-600">Delivery rider</span> · ' : ''}${d.lat == null ? 'No GPS fix yet' : 'Last update ' + formatLastSeen(d.last_seen)}
-                    </p>
-                </div>`;
+    function jobsHtml() {
+        const list = visibleJobs();
+        const rows = list.map(j => {
+            const t = TYPES[j.type], eta = etaOf(j);
+            const to = shortPlace(j.drop);
+            return `<button type="button" class="lt-row" data-job="${esc(j.key)}">
+                <span class="lt-ico" style="background:${t.tint}">${svg(t.icon, t.ink, 18)}</span>
+                <span class="lt-rt">
+                    <span class="t">${esc(j.label)} · ${esc(j.ref)}</span>
+                    <span class="s">${esc(shortPlace(j.pickup) || 'Pickup')}${to ? ' to ' + esc(to) : ''}</span>
+                    ${pill(j.stage, PHASE[j.phase])}
+                    ${j.attention ? `<span class="why">${esc(j.attention)}</span>` : ''}
+                </span>
+                <span class="lt-eta"><b>${eta.value}</b><span>${eta.unit}</span></span>
+            </button>`;
         }).join('');
+        return `<div class="lt-ph"><div class="row"><h2>Live jobs</h2><span>${list.length} showing</span></div></div>` +
+            (rows ? `<div class="lt-rows">${rows}</div>` : `<div class="lt-empty">${filter === 'alert' ? 'Nothing needs attention right now.' : 'No jobs on the road right now.'}</div>`);
     }
 
-    function jobCardHtml(d) {
-        const job = d.job;
-        if (!job) return '';
-        const food = job.kind === 'food';
-        const cls = food ? 'bg-orange-50 text-orange-700 border-orange-200' : 'bg-blue-50 text-ziggo border-blue-100';
-        const link = job.url
-            ? `<a href="${job.url}" onclick="event.stopPropagation()" class="underline font-black shrink-0">Track</a>`
-            : '';
-        return `<div class="flex items-center gap-2 text-[11px] font-bold border rounded-lg px-2 py-1 mb-2 ${cls}">
-            <span class="truncate flex-1" title="${escapeHtml(jobText(job))}">${escapeHtml(jobText(job, true))}</span>${link}</div>`;
+    function driverRows() {
+        const q = driverSearch.trim().toLowerCase();
+        const order = { moving: 0, parked: 1, lost: 2, offline: 3 };
+        const list = [...drivers.values()].filter(d => {
+            if (q) return [d.name, d.phone, d.vehicle_number, d.vehicle_type, (jobOf(d.id) || {}).ref].join(' ').toLowerCase().includes(q);
+            return driverTab === 'online' ? d.is_online : !d.is_online;
+        }).map(d => [order[signalOf(d)], d]).sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name)).map(x => x[1]);
+        const MAX = 100;
+        const rows = list.slice(0, MAX).map(d => {
+            const j = jobOf(d.id);
+            return `<button type="button" class="lt-row" data-driver="${d.id}">
+                <span class="lt-ico"><img src="${vehicleImage(d.vehicle_type)}" alt=""></span>
+                <span class="lt-rt">
+                    <span class="t">${esc(d.name)}</span>
+                    <span class="s">${esc(vehicleName(d.vehicle_type))} · ${esc(d.vehicle_number || 'no plate')}${d.driver_type === 'delivery' ? ' · delivery' : ''}</span>
+                    ${pill(signalText(d), SIGNAL[signalOf(d)])}
+                </span>
+                ${j ? `<span class="lt-pill" style="align-self:center;background:${TYPES[j.type].tint};color:${TYPES[j.type].ink}">${esc(j.label)}</span>` : ''}
+            </button>`;
+        }).join('');
+        const more = list.length > MAX ? `<div class="lt-empty">Showing ${MAX} of ${num(list.length)}. Search to find a driver.</div>` : '';
+        return rows ? rows + more : '<div class="lt-empty">No drivers match.</div>';
     }
-
-    function setFoodStats(t) {
-        if (!t) return;
-        if (t.food_deliveries != null) document.getElementById('statFood').textContent = fmtNum(t.food_deliveries);
-        if (t.food_waiting_rider != null) {
-            const el = document.getElementById('statFoodWaiting');
-            el.textContent = fmtNum(t.food_waiting_rider);
-            el.classList.toggle('text-red-600', t.food_waiting_rider > 0);
-            el.classList.toggle('text-ziggo-ink', !(t.food_waiting_rider > 0));
+    function renderDrivers() {
+        if (!panel.querySelector('#ltDriverRows')) {
+            setHtml(panel, `<div class="lt-ph"><div class="row"><h2>Drivers</h2><span id="ltDriverCount"></span></div>
+                <input type="search" id="ltSearch" placeholder="Search name, plate, phone or job" aria-label="Search drivers">
+                <div class="lt-seg"><button type="button" data-tab="online">Online</button><button type="button" data-tab="offline">Offline</button></div></div>
+                <div class="lt-rows" id="ltDriverRows"></div>`);
+            $('ltSearch').value = driverSearch;
         }
+        let online = 0, total = 0;
+        drivers.forEach(d => { total++; if (d.is_online) online++; });
+        $('ltDriverCount').textContent = `${num(online)} online of ${num(total)}`;
+        panel.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', !driverSearch.trim() && b.dataset.tab === driverTab));
+        setHtml($('ltDriverRows'), driverRows());
     }
 
-    // Location arrives live over the WebSocket; what each driver is doing
-    // (rides, food orders) is refreshed from the feed every 20 s.
-    async function refreshJobs() {
+    function whoHtml(d) {
+        const live = drivers.get(d.id) || d;
+        const rating = d.rating ? ` · ${Number(d.rating).toFixed(1)} rating` : '';
+        const wa = whatsapp(live.phone);
+        return `<div class="lt-who">
+                <span class="lt-ico"><img src="${vehicleImage(live.vehicle_type)}" alt=""></span>
+                <div><b>${esc(live.name)}</b>
+                    <span>${esc(vehicleName(live.vehicle_type))} · ${esc(live.vehicle_number || 'no plate')}${rating}</span>
+                    <span>${esc(live.phone || 'No phone')}</span></div>
+            </div>
+            ${pill(signalText(live), SIGNAL[signalOf(live)])}
+            ${live.phone ? `<div class="lt-acts"><a class="lt-btn" href="tel:${esc(String(live.phone).replace(/[^\d+]/g, ''))}">Call driver</a>
+                ${wa ? `<a class="lt-btn" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</div>` : ''}`;
+    }
+    const BACK = label => `<button type="button" class="lt-btn" data-act="back">${svg('M15 5l-7 7 7 7', '#0f172a', 14)}${label}</button>`;
+
+    function jobHtml(j) {
+        const t = TYPES[j.type];
+        const steps = j.steps.map((label, i) => {
+            const now = i === j.steps_done - 1, done = i < j.steps_done - 1;  // `now` is the last one reached
+            const dot = done ? '#16a34a' : now ? t.color : '#d5dbe6';
+            return `<div class="lt-step"><div><i style="background:${dot};box-shadow:${now ? `0 0 0 4px ${t.color}33` : 'none'}"></i><s style="background:${i < j.steps_done - 1 ? '#16a34a' : '#e1e6ef'}"></s></div>
+                <span style="font-weight:${now ? 700 : 500};color:${done || now ? '#0f172a' : '#64748b'}">${esc(label)}</span></div>`;
+        }).join('');
+        const stops = j.stops.length ? `<br>${j.stops.length} stop${j.stops.length > 1 ? 's' : ''}, ${j.stops.filter(s => s.done).length} done` : '';
+        return `<div class="lt-d">
+            <div class="between">${BACK('All jobs')}<span class="kind" style="background:${t.tint};color:${t.ink}">${esc(j.label)}</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px">
+                <span class="title">${esc(j.ref)}</span>
+                <span class="route">${esc(fullPlace(j.pickup) || 'Pickup')}${fullPlace(j.drop) ? ' <b>to</b> ' + esc(fullPlace(j.drop)) : ''}${stops}</span>
+                ${pill(j.stage + (j.waiting ? ', ' + j.waiting : ''), PHASE[j.phase])}
+            </div>
+            ${j.attention && j.phase !== 'waiting' ? `<div class="lt-warn">${esc(j.attention)}</div>` : ''}
+            <div>
+                <div class="lt-bar"><div data-f="bar" style="background:${t.color};width:0"></div><s></s></div>
+                <div class="lt-barl"><span style="left:0">Start</span><span style="left:40%;transform:translateX(-50%)">Pickup</span><span style="right:0">Drop-off</span></div>
+            </div>
+            <div class="lt-boxes">
+                <div><small data-f="unit">ETA</small><b data-f="eta">–</b></div>
+                <div><small>Distance left</small><b data-f="left">–</b></div>
+                <div><small>${esc(j.amount_label)}</small><b>Rs.${num(j.amount)}</b></div>
+            </div>
+            <div>${steps}</div>
+            <div class="route">Customer: <b>${esc(j.customer)}</b></div>
+            <div class="lt-card">
+                ${j.driver ? whoHtml(j.driver) : `<div class="lt-warn">${j.can_send ? 'No rider assigned yet.' : 'No driver assigned yet.'}${j.waiting ? ' Waiting ' + esc(j.waiting) + '.' : ''}</div>
+                    ${j.can_send ? '<button type="button" class="lt-btn main" data-act="send">Send to nearest rider</button>' : ''}`}
+            </div>
+            <div class="lt-acts">
+                <a class="lt-btn" href="${esc(j.url)}" data-open="${esc(j.key)}">${j.type === 'food' || j.type === 'mart' ? 'Open order' : 'Open ' + (j.type === 'ride' ? 'Bookings' : TYPES[j.type].label)}</a>
+                ${j.can_cancel ? '<button type="button" class="lt-btn danger" data-act="cancel">Cancel job</button>' : ''}
+            </div>
+        </div>`;
+    }
+    function driverHtml(d) {
+        return `<div class="lt-d">
+            <div class="between">${BACK('All drivers')}<span class="kind" style="background:#dcfce7;color:#166534">${d.driver_type === 'delivery' ? 'Delivery rider' : 'Driver'}</span></div>
+            <div class="lt-card">${whoHtml(d)}</div>
+            <div class="route">No job right now. Last GPS ${ago(d.last_seen)}.</div>
+            <div class="lt-acts"><a class="lt-btn" href="/admin/drivers/${d.id}">Open driver profile</a></div>
+        </div>`;
+    }
+    function fillJob(j, fresh) {
+        const set = (f, v) => { const el = panel.querySelector(`[data-f="${f}"]`); if (el && el.textContent !== v) el.textContent = v; };
+        const eta = etaOf(j);
+        set('eta', eta.value);
+        set('unit', eta.value === '–' ? 'ETA' : 'ETA ' + eta.unit);
+        set('left', eta.left);
+        const bar = panel.querySelector('[data-f="bar"]');
+        if (!bar) return;
+        bar.style.transition = fresh ? 'none' : '';
+        bar.style.width = shareDone(j).toFixed(1) + '%';
+    }
+    function renderPanel() {
+        const j = selectedJob();
+        if (j) { fillJob(j, setHtml(panel, jobHtml(j))); return; }
+        if (sel && sel.driver) {
+            const own = jobOf(sel.driver);
+            if (own) { sel = { job: own.key }; renderPanel(); syncPins(); syncLines(); return; }
+            const d = drivers.get(sel.driver);
+            if (d) { setHtml(panel, driverHtml(d)); return; }
+        }
+        if (filter === 'driver') { renderDrivers(); return; }
+        setHtml(panel, jobsHtml());
+    }
+    function renderAll() {
+        renderHead();
+        syncVehicles();
+        syncPins();
+        syncLines();
+        renderPanel();
+    }
+
+    // ---------- data ----------
+    // A new GPS point: the vehicle takes as long to get there as the driver took.
+    function report(d, p) {
+        const before = Date.parse(d.last_seen || ''), now = Date.parse(p.last_seen || '');
+        // The refresh repeats the point the WebSocket already brought; only a newer one moves it.
+        if (!isNaN(before) && (isNaN(now) || now <= before) && has(d)) return;
+        const moved = p.lat !== d.lat || p.lng !== d.lng;
+        Object.assign(d, { lat: p.lat, lng: p.lng, last_seen: p.last_seen || d.last_seen });
+        if (p.heading != null) d.heading = p.heading;
+        const v = vehicles.get(d.id);
+        if (!v || !moved || paused || !has(d)) return;
+        const gap = isNaN(before) || isNaN(now) ? 10000 : now - before;
+        v.drive({ lat: d.lat, lng: d.lng }, Math.max(GLIDE_MIN_MS, Math.min(GLIDE_MAX_MS, gap * 1.05)));
+    }
+
+    function applyFeed(data) {
+        clockOffset = Date.parse(data.server_time) - Date.now();
+        lastUpdate = Date.parse(data.server_time);
+        jobs = data.jobs || [];
+        const seen = new Set();
+        const take = (fd, extra) => {
+            seen.add(fd.id);
+            const d = drivers.get(fd.id);
+            if (!d) { drivers.set(fd.id, { ...fd, extra }); return; }
+            const { lat, lng, last_seen, heading, ...rest } = fd;
+            Object.assign(d, rest, { extra });
+            report(d, { lat, lng, last_seen, heading });
+        };
+        data.drivers.forEach(fd => take(fd, false));
+        // A driver who is no longer approved can still be finishing a job.
+        jobs.forEach(j => { if (j.driver && !seen.has(j.driver.id)) take(j.driver, true); });
+        drivers.forEach((d, id) => { if (!seen.has(id)) drivers.delete(id); });
+        const keys = new Set(jobs.map(j => j.key));
+        [routes, firstSeenLeft].forEach(m => m.forEach((_, k) => { if (![...keys].some(x => k.startsWith(x))) m.delete(k); }));
+        const gone = sel && sel.job && !keys.has(sel.job);
+        if (gone) {
+            toast((sel.ref || 'This job') + ' is finished or cancelled.');
+            sel = null;
+            setFollow(false);
+        }
+        if (sel && sel.job) sel.ref = jobByKey(sel.job).ref;
+        jobs.forEach(fetchRoute);
+        if (!paused || gone) renderAll();
+        if (map && !opened) { opened = true; busiestArea(); }
+    }
+
+    let feedTimer = null, feedBusy = false;
+    async function loadFeed() {
+        clearTimeout(feedTimer);
+        if (feedBusy) return;
+        feedBusy = true;
         try {
-            const r = await fetch('/admin/live-tracking/feed');
-            if (!r.ok) return;
-            const j = await r.json();
-            j.drivers.forEach(fd => {
-                const cur = driversState.get(fd.id);
-                if (!cur) return;
-                const before = JSON.stringify(cur.job || null);
-                cur.job = fd.job || null;
-                cur.driver_type = fd.driver_type;
-                if (before !== JSON.stringify(cur.job) && markers.has(fd.id)) {
-                    markers.get(fd.id).setHtml(getMarkerHtml(cur));
-                }
-            });
-            setFoodStats(j.totals);
-            renderDriversList();
+            const r = await fetch('/admin/live-tracking/feed', { headers: { Accept: 'application/json' }, redirect: 'manual', cache: 'no-store' });
+            // An expired login answers with a redirect to the login page.
+            if (r.type === 'opaqueredirect' || r.status === 303 || r.status === 401) { loggedOut = true; return; }
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const data = await r.json();
+            const back = loggedOut;
+            loggedOut = false; feedOk = true; everLoaded = true;
+            applyFeed(data);
+            if (back) openWs();
         } catch (e) {
-            console.error('job refresh failed', e);
+            console.error('[live-tracking] feed failed', e);
+            feedOk = false;
+        } finally {
+            feedBusy = false;
+            renderLive();
+            clearTimeout(feedTimer);
+            feedTimer = setTimeout(loadFeed, wsUp && feedOk ? FEED_MS : FEED_FALLBACK_MS);
         }
     }
-    setInterval(refreshJobs, 20000);
-
-    function focusDriver(id) {
-        const d = driversState.get(id);
-        if (!d || d.lat == null || d.lng == null) return;
-        const gLatLng = new google.maps.LatLng(d.lat, d.lng);
-        map.panTo(gLatLng);
-        map.setZoom(16);
-        infoWindow.setContent(popupHtml(d));
-        infoWindow.setPosition(gLatLng);
-        infoWindow.open(map);
-        document.getElementById('liveMap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    let soonTimer = null;
+    function loadFeedSoon() {
+        clearTimeout(soonTimer);
+        soonTimer = setTimeout(loadFeed, 700);
     }
 
-    document.getElementById('driverSearch').addEventListener('input', (e) => {
-        listSearch = e.target.value.trim().toLowerCase();
-        renderDriversList();
-    });
-
-    document.querySelectorAll('[data-filter]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('[data-filter]').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            listFilter = btn.dataset.filter;
-            renderDriversList();
-        });
-    });
-
-    setInterval(renderDriversList, 10000);
-
-    function recomputeStats() {
-        let online = 0;
-        for (const d of driversState.values()) if (d.is_online) online++;
-        const total = driversState.size;
-        document.getElementById('statOnline').textContent = fmtNum(online);
-        document.getElementById('statOffline').textContent = fmtNum(total - online);
-        document.getElementById('statTotal').textContent = fmtNum(total);
-        document.getElementById('liveOnlineLabel').textContent = online;
-    }
-
-    function markUpdated(iso) {
-        document.getElementById('liveUpdated').textContent = formatTime(iso);
-    }
-
-    async function loadInitial() {
-        try {
-            const r = await fetch('/admin/live-tracking/feed');
-            if (!r.ok) return;
-            const j = await r.json();
-
-            driversState.clear();
-            const seen = new Set();
-            j.drivers.forEach(d => {
-                upsertMarker(d);
-                seen.add(d.id);
-            });
-            for (const [id, m] of markers.entries()) {
-                if (!seen.has(id)) {
-                    m.setMap(null);
-                    markers.delete(id);
-                }
-            }
-
-            document.getElementById('statOnline').textContent = fmtNum(j.totals.online);
-            document.getElementById('statOffline').textContent = fmtNum(j.totals.offline);
-            document.getElementById('statTotal').textContent = fmtNum(j.totals.total);
-            document.getElementById('liveOnlineLabel').textContent = j.totals.online;
-            setFoodStats(j.totals);
-            markUpdated(j.server_time);
-
-            const gpsDrivers = j.drivers.filter(d => d.lat != null && d.lng != null);
-            if (!window._fittedOnce && gpsDrivers.length > 0) {
-                const bounds = new google.maps.LatLngBounds();
-                gpsDrivers.forEach(d => {
-                    bounds.extend(new google.maps.LatLng(d.lat, d.lng));
-                });
-                map.fitBounds(bounds);
-                window._fittedOnce = true;
-            }
-            renderDriversList();
-        } catch (e) {
-            console.error('initial load failed', e);
-        }
-    }
-
-    const liveStatusEl = document.querySelector('.pulse-dot');
-    const liveLabelEl = document.querySelector('.text-emerald-600.uppercase');
-
-    function setLive(state) {
-        if (state === 'live') {
-            liveStatusEl.style.background = '#10B981';
-            liveStatusEl.style.animation = 'pulseRing 1.5s ease-out infinite';
-            liveLabelEl.textContent = 'Live Feed Active';
-            liveLabelEl.classList.remove('text-amber-600'); liveLabelEl.classList.add('text-emerald-600');
-        } else if (state === 'reconnecting') {
-            liveStatusEl.style.background = '#F59E0B';
-            liveStatusEl.style.animation = 'none';
-            liveLabelEl.textContent = 'Reconnecting…';
-            liveLabelEl.classList.remove('text-emerald-600'); liveLabelEl.classList.add('text-amber-600');
-        } else {
-            liveStatusEl.style.background = '#94a3b8';
-            liveStatusEl.style.animation = 'none';
-            liveLabelEl.textContent = 'Disconnected';
-            liveLabelEl.classList.remove('text-emerald-600'); liveLabelEl.classList.add('text-amber-600');
-        }
-    }
-
-    let ws = null;
-    let reconnectDelay = 1000;
-    let pollFallbackId = null;
-
+    let ws = null, retry = 1000, wsTimer = null;
     function openWs() {
-        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        ws = new WebSocket(`${proto}//${location.host}/ws/admin`);
-
-        ws.addEventListener('open', () => {
-            setLive('live');
-            reconnectDelay = 1000;
-            if (pollFallbackId) {
-                clearInterval(pollFallbackId);
-                pollFallbackId = null;
-            }
-            ws._ping = setInterval(() => {
-                try { ws.send('ping'); } catch (_) {}
-            }, 30000);
+        clearTimeout(wsTimer);
+        if (loggedOut || (ws && ws.readyState <= 1)) return;
+        const sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/admin`);
+        let ping = null;
+        sock.addEventListener('open', () => {
+            wsUp = true; retry = 1000;
+            ping = setInterval(() => { try { sock.send('ping'); } catch (_) {} }, 30000);
+            renderLive();
+            if (everLoaded) loadFeedSoon();  // whatever was missed while it was down
         });
-
-        ws.addEventListener('message', (ev) => {
+        sock.addEventListener('message', ev => {
             let msg;
             try { msg = JSON.parse(ev.data); } catch (_) { return; }
-            if (!msg || !msg.event) return;
-            const d = msg.data || {};
-
-            if (msg.event === 'driver_location_update') {
-                upsertMarker(d);
-                recomputeStats();
-                markUpdated(d.last_seen);
-                renderDriversList();
-            } else if (msg.event === 'driver_status_update') {
-                const cur = driversState.get(d.id);
-                if (cur && d.lat != null && d.lng != null) {
-                    upsertMarker({ ...cur, ...d });
-                } else if (cur) {
-                    cur.is_online = !!d.is_online;
-                    driversState.set(d.id, cur);
-                    if (markers.has(d.id)) {
-                        markers.get(d.id).setHtml(getMarkerHtml(cur));
-                    }
-                }
-                recomputeStats();
-                markUpdated(new Date().toISOString());
-                renderDriversList();
-            }
+            onEvent(msg.event, msg.data || {});
         });
-
-        ws.addEventListener('close', () => {
-            if (ws && ws._ping) clearInterval(ws._ping);
-            setLive('reconnecting');
-            if (!pollFallbackId) {
-                pollFallbackId = setInterval(loadInitial, 5000);
-            }
-            const delay = reconnectDelay;
-            reconnectDelay = Math.min(reconnectDelay * 2, 30000);
-            setTimeout(openWs, delay);
+        sock.addEventListener('close', () => {
+            clearInterval(ping);
+            if (ws !== sock) return;
+            wsUp = false;
+            renderLive();
+            loadFeedSoon();  // also finds out whether the login has expired
+            wsTimer = setTimeout(openWs, retry);
+            retry = Math.min(retry * 2, 30000);
         });
-
-        ws.addEventListener('error', () => {});
     }
+    function onEvent(event, d) {
+        if (event === 'driver_location_update') {
+            const cur = drivers.get(d.id);
+            if (!cur) { loadFeedSoon(); return; }
+            const was = signalOf(cur), wasOnline = cur.is_online;
+            cur.is_online = !!d.is_online;
+            report(cur, d);
+            lastUpdate = serverNow();
+            if (paused) return;
+            renderLive();
+            const v = vehicles.get(d.id);
+            if (wasOnline !== cur.is_online || !v) renderAll();
+            else if (was !== signalOf(cur)) { v.dress(); renderPanel(); }
+        } else if (event === 'driver_status_update') {
+            const cur = drivers.get(d.id);
+            if (!cur) { loadFeedSoon(); return; }
+            cur.is_online = !!d.is_online;
+            lastUpdate = serverNow();
+            if (!paused) renderAll();
+            loadFeedSoon();
+        } else if (event === 'booking_created' || event === 'booking_status_update' || event === 'driver_joined') {
+            loadFeedSoon();
+        }
+    }
+
+    // Lines shorten and the ETA counts down as vehicles drive; ages are refreshed slowly.
+    let beat = 0;
+    setInterval(() => {
+        if (paused || document.hidden) return;
+        beat++;
+        const j = selectedJob();
+        if (movers.size) {
+            lines.forEach((set, key) => {
+                const job = jobByKey(key);
+                const v = job && job.driver && vehicles.get(job.driver.id);
+                if (v && v.go) drawLines(job, job === j);
+            });
+            if (j) fillJob(j);
+        }
+        if (beat % 10 === 0) { vehicles.forEach(v => v.dress()); renderPanel(); }
+    }, 1000);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden || paused) return;
+        catchUp();
+        loadFeed();
+    });
+    function catchUp() {
+        vehicles.forEach((v, id) => { const d = drivers.get(id); if (has(d)) v.jump({ lat: d.lat, lng: d.lng }); });
+    }
+
+    // ---------- actions ----------
+    async function post(url, body) {
+        const r = await fetch(url, {
+            method: 'POST', redirect: 'manual',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {}),
+        });
+        if (r.type === 'opaqueredirect') { loggedOut = true; renderLive(); throw new Error('Your login has expired. Log in again.'); }
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || data.ok === false) throw new Error(typeof data.detail === 'string' ? data.detail : 'That did not work. Try again.');
+        return data;
+    }
+    async function sendToRider(j, btn) {
+        btn.disabled = true;
+        btn.textContent = 'Sending…';
+        try {
+            const data = await post(`/admin/${j.type === 'food' ? 'food' : 'market'}-orders/${j.id}/send-to-rider`);
+            toast(data.message);
+        } catch (e) {
+            toast(e.message);
+        }
+        btn.disabled = false;
+        btn.textContent = 'Send to nearest rider';
+        loadFeedSoon();
+    }
+
+    let cancelling = null;
+    const modal = $('ltCancelModal');
+    function openCancel(j) {
+        cancelling = j;
+        $('ltCancelTitle').textContent = `Cancel ${j.label.toLowerCase()} ${j.ref}`;
+        $('ltCancelWho').textContent = `${j.customer} · ${j.driver ? j.driver.name : 'no driver yet'} · ${j.stage}`;
+        $('ltCancelPreset').selectedIndex = 0;
+        $('ltCancelCustom').value = '';
+        $('ltCancelCustom').hidden = true;
+        $('ltCancelError').hidden = true;
+        $('ltCancelGo').disabled = false;
+        $('ltCancelGo').textContent = 'Cancel job';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        $('ltCancelKeep').focus();
+    }
+    function closeCancel() {
+        cancelling = null;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    $('ltCancelPreset').addEventListener('change', e => {
+        $('ltCancelCustom').hidden = e.target.value !== 'other';
+        if (e.target.value === 'other') $('ltCancelCustom').focus();
+    });
+    $('ltCancelKeep').addEventListener('click', closeCancel);
+    modal.addEventListener('click', e => { if (e.target === modal) closeCancel(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && cancelling) closeCancel(); });
+    $('ltCancelGo').addEventListener('click', async () => {
+        const j = cancelling;
+        if (!j) return;
+        const preset = $('ltCancelPreset').value;
+        const reason = preset === 'other' ? $('ltCancelCustom').value.trim() : preset;
+        const fail = text => { $('ltCancelError').textContent = text; $('ltCancelError').hidden = false; };
+        if (!reason) { fail('Write a reason first.'); return; }
+        $('ltCancelGo').disabled = true;
+        $('ltCancelGo').textContent = 'Cancelling…';
+        try {
+            await post(`/admin/bookings/${j.id}/cancel`, { reason });
+            closeCancel();
+            if (sel && sel.job === j.key) select(null);
+            toast(`${j.ref} is cancelled.`);
+            loadFeed();
+        } catch (e) {
+            fail(e.message);
+            $('ltCancelGo').disabled = false;
+            $('ltCancelGo').textContent = 'Cancel job';
+        }
+    });
+
+    $('ltRoot').addEventListener('click', e => {
+        const pick = e.target.closest('[data-pick]');
+        if (pick) setFilter(pick.dataset.pick);
+    });
+    panel.addEventListener('click', e => {
+        const el = e.target.closest('[data-job],[data-driver],[data-act],[data-tab],[data-open]');
+        if (!el) return;
+        const j = selectedJob();
+        if (el.dataset.job) select({ job: el.dataset.job });
+        else if (el.dataset.driver) pickVehicle(Number(el.dataset.driver));
+        else if (el.dataset.tab) {
+            driverTab = el.dataset.tab;
+            driverSearch = $('ltSearch').value = '';
+            renderDrivers();
+        }
+        else if (el.dataset.act === 'back') select(null);
+        else if (el.dataset.act === 'send' && j) sendToRider(j, el);
+        else if (el.dataset.act === 'cancel' && j) openCancel(j);
+        // The Bookings page opens on the ride it finds here.
+        else if (el.dataset.open && j && j.type === 'ride') try { sessionStorage.setItem('zi_tracked_booking_id', String(j.id)); } catch (_) {}
+    });
+    panel.addEventListener('input', e => {
+        if (e.target.id !== 'ltSearch') return;
+        driverSearch = e.target.value;
+        renderDrivers();
+    });
+
+    $('routesBtn').addEventListener('click', () => {
+        showRoutes = !showRoutes;
+        $('routesBtn').textContent = 'Routes: ' + (showRoutes ? 'On' : 'Off');
+        $('routesBtn').setAttribute('aria-pressed', showRoutes);
+        syncLines();
+    });
+    $('pauseBtn').addEventListener('click', () => {
+        paused = !paused;
+        $('pauseBtn').textContent = paused ? 'Resume live' : 'Pause';
+        $('pauseBtn').classList.toggle('on', paused);
+        if (!paused) { catchUp(); renderAll(); loadFeed(); }
+        renderLive();
+    });
+    $('fitBtn').addEventListener('click', () => {
+        setFollow(false);
+        boundsOf([...vehicles.values()].map(v => v.pos).concat([...waits.values()].map(w => w.pos)), 15);
+    });
+    $('fullBtn').addEventListener('click', () => {
+        if (document.fullscreenElement) document.exitFullscreen(); else if ($('ltRoot').requestFullscreen) $('ltRoot').requestFullscreen();
+    });
+    $('followBtn').addEventListener('click', () => {
+        const pos = shownPosition(selectedDriverId());
+        if (pos) map.panTo(pos);
+        setFollow(true);
+    });
+
+    function mapUnavailable() {
+        $('liveMap').innerHTML = '<div class="lt-empty" style="padding-top:140px"><b>Map unavailable</b><br>The Google Maps key is missing or not valid for this site. The job list still works.</div>';
+    }
+    window.gm_authFailure = mapUnavailable;
+    window.initMap = function () {
+        defineOverlays();
+        map = new google.maps.Map($('liveMap'), {
+            center: COLOMBO, zoom: 13, mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
+            clickableIcons: false, gestureHandling: 'greedy',
+        });
+        map.addListener('dragstart', () => { if (following) setFollow(false); });
+        const layer = sat => {
+            map.setMapTypeId(sat ? 'hybrid' : 'roadmap');
+            $('layerSat').classList.toggle('on', sat);
+            $('layerMap').classList.toggle('on', !sat);
+        };
+        $('layerMap').addEventListener('click', () => layer(false));
+        $('layerSat').addEventListener('click', () => layer(true));
+        if (everLoaded) { renderAll(); opened = true; busiestArea(); }
+    };
+
+    window.ziCustomPageRefresh = loadFeed;  // the refresh button in the page header
+    renderHead();
+    loadFeed();
+    openWs();
+    {% if not google_maps_api_key %}mapUnavailable();{% endif %}
+})();
 </script>
 {% if google_maps_api_key %}
 <script src="https://maps.googleapis.com/maps/api/js?key={{ google_maps_api_key }}&v=weekly&callback=initMap&loading=async" async defer></script>
-{% else %}
-<script>
-    window.addEventListener('DOMContentLoaded', function() { window.gm_authFailure(); });
-</script>
 {% endif %}
 {% endblock %}
