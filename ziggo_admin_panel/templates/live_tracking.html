@@ -45,6 +45,8 @@
     @media (min-width: 1024px) {
         .lt-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
         .lt { margin-bottom: -72px; }  /* the page keeps room for a phone's bottom bar */
+        .lt:fullscreen { display: flex; flex-direction: column; margin: 0; }
+        .lt:fullscreen .lt-main { flex: 1 1 0; height: auto; min-height: 460px; }
     }
     @media (max-width: 1279px) {
         .lt-kpi { padding: 12px; gap: 10px; }
@@ -71,6 +73,13 @@
     .lt-legend i { width: 10px; height: 10px; border-radius: 50%; }
     .lt-follow { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); border: 0; padding: 9px 16px; font-size: 13px; font-weight: 600; background: #1e3a8a; color: #fff; z-index: 20; }
     .lt-toast { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: #0f172a; color: #fff; font-size: 13px; font-weight: 500; z-index: 30; box-shadow: 0 6px 18px rgba(15,23,42,.35); max-width: 90%; }
+
+    @media (max-width: 640px) {
+        .lt-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+        .lt-kpi:last-child { grid-column: 1 / -1; }
+        .lt-tools { top: 66px; left: 12px; right: auto; justify-content: flex-start; }
+        .lt-follow { top: 120px; }
+    }
 
     /* Vehicles and pins on the map */
     .lt-veh { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 50%; will-change: transform; }
@@ -499,7 +508,16 @@
                 box.innerHTML = this.html;
                 this.el = box.firstElementChild;
                 this.el.style.zIndex = this.z;
-                if (this.onClick) this.el.addEventListener('click', e => { e.stopPropagation(); this.onClick(); });
+                if (this.onClick) {
+                    // Dragging the map by a vehicle ends in a click on it; that isn't a choice.
+                    let down = null;
+                    this.el.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+                    this.el.addEventListener('click', e => {
+                        e.stopPropagation();
+                        if (down && e.detail && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+                        this.onClick();
+                    });
+                }
                 this.getPanes().overlayMouseTarget.appendChild(this.el);
             }
             draw() {
