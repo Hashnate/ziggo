@@ -97,6 +97,8 @@
     .lt-veh.off { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
     .lt-veh.off img { width: 26px; height: 26px; filter: grayscale(1) brightness(.65); opacity: .8; }
     .lt-veh.off .dot { display: none; }
+    .lt-veh.off.sel { width: 56px; height: 56px; margin: -28px 0 0 -28px; }
+    .lt-veh.off.sel img { width: 42px; height: 42px; }
     .lt-grp { position: absolute; transform: translate(-50%, -50%); display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: #fff; box-shadow: 0 2px 8px rgba(15,23,42,.4); cursor: pointer; }
     .lt-grp b { min-width: 28px; height: 28px; padding: 0 7px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .lt-grp .on { background: #15803d; }
@@ -121,6 +123,7 @@
     .lt-row:hover { background: #f1f5ff; }
     .lt-ico { flex: 0 0 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #f1f5f9; }
     .lt-ico img { width: 30px; height: 30px; object-fit: contain; }
+    .lt-ico.off img { filter: grayscale(1) brightness(.65); opacity: .8; }
     .lt-rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
     .lt-rt .t { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .lt-rt .s { font-size: 12px; color: #64748b; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -622,10 +625,10 @@
                 const type = job && TYPES[job.type];
                 const state = signalOf(d);
                 const on = this.id === selectedDriverId();
-                this.el.className = 'lt-veh' + (job ? ' job' : '') + (on ? ' sel' : '') + (state === 'lost' ? ' lost' : '') + (state === 'offline' && !on ? ' off' : '');
+                this.el.className = 'lt-veh' + (job ? ' job' : '') + (on ? ' sel' : '') + (state === 'lost' ? ' lost' : '') + (state === 'offline' ? ' off' : '');
                 const color = type ? type.color : '#16a34a';
                 this.el.style.setProperty('--c', color);
-                this.el.style.setProperty('--halo', color + '55');
+                this.el.style.setProperty('--halo', (state === 'offline' ? '#64748b' : color) + '55');
                 this.el.style.zIndex = on ? 40 : job ? 20 : state === 'offline' ? 5 : 10;
                 this.el.dataset.driver = this.id;
                 const src = vehicleImage(d.vehicle_type);
@@ -1096,7 +1099,7 @@
         const rows = list.slice(0, MAX).map(d => {
             const j = jobOf(d.id);
             return `<button type="button" class="lt-row" data-driver="${d.id}">
-                <span class="lt-ico"><img src="${vehicleImage(d.vehicle_type)}" alt=""></span>
+                <span class="lt-ico${signalOf(d) === 'offline' ? ' off' : ''}"><img src="${vehicleImage(d.vehicle_type)}" alt=""></span>
                 <span class="lt-rt">
                     <span class="t">${esc(d.name)}</span>
                     <span class="s">${esc(vehicleName(d.vehicle_type))} · ${esc(d.vehicle_number || 'no plate')}${d.driver_type === 'delivery' ? ' · delivery' : ''}</span>
@@ -1166,7 +1169,7 @@
         const rating = d.rating ? ` · ${Number(d.rating).toFixed(1)} rating` : '';
         const wa = whatsapp(live.phone);
         return `<div class="lt-who">
-                <span class="lt-ico"><img src="${vehicleImage(live.vehicle_type)}" alt=""></span>
+                <span class="lt-ico${signalOf(live) === 'offline' ? ' off' : ''}"><img src="${vehicleImage(live.vehicle_type)}" alt=""></span>
                 <div><b>${esc(live.name)}</b>
                     <span>${esc(vehicleName(live.vehicle_type))} · ${esc(live.vehicle_number || 'no plate')}${rating}</span>
                     <span>${esc(live.phone || 'No phone')}</span></div>
