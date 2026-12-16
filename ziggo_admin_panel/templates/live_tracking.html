@@ -1323,7 +1323,8 @@
     });
     $('fitBtn').addEventListener('click', () => {
         setFollow(false);
-        boundsOf([...vehicles.values()].map(v => v.pos).concat([...waits.values()].map(w => w.pos)), 15);
+        const all = [...vehicles.values()].map(v => v.pos).concat([...waits.values()].map(w => w.pos));
+        if (all.length) boundsOf(all, 15); else busiestArea();
     });
     $('fullBtn').addEventListener('click', () => {
         if (document.fullscreenElement) document.exitFullscreen(); else if ($('ltRoot').requestFullscreen) $('ltRoot').requestFullscreen();
@@ -1342,7 +1343,7 @@
         defineOverlays();
         map = new google.maps.Map($('liveMap'), {
             center: COLOMBO, zoom: 13, mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
-            clickableIcons: false, gestureHandling: 'greedy',
+            clickableIcons: false, gestureHandling: 'greedy', minZoom: 7,  // Sri Lanka, not the whole world
         });
         map.addListener('dragstart', () => { if (following) setFollow(false); });
         const layer = sat => {
