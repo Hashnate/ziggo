@@ -198,6 +198,19 @@ async def _work_out_leg(db, b: Booking, leg: str) -> Optional[dict]:
     return found
 
 
+async def _work_out_trip(db, b: Booking, ver: int) -> Optional[dict]:
+    if _recently_failed(b.id, "trip"):
+        return None
+    points = await _trip_points(db, b)
+    trip = await maps_service.route(points) if points else None
+    if trip:
+        b.trip_route = {**(b.trip_route or {}), "trip": trip, "version": ver}
+        await db.commit()
+    elif points:
+        _failures[(b.id, "trip")] = time.monotonic()
+    return trip
+
+
 async def route_for(db, b: Booking) -> dict:
     """The route the apps should draw for this booking now, worked out at most once per
     leg: {"booking_id", "version", "leg": "trip" | "to_pickup" | "to_drop" | None, "route"}."""
@@ -205,16 +218,7 @@ async def route_for(db, b: Booking) -> dict:
         await db.refresh(b)
         data = b.trip_route or {}
         if b.status == BookingStatus.SEARCHING:
-            trip = data.get("trip")
-            if not trip and not _recently_failed(b.id, "trip"):
-                points = await _trip_points(db, b)
-                trip = await maps_service.route(points) if points else None
-                if trip:
-                    b.trip_route = {**data, "trip": trip, "version": version(b) + 1}
-                    await db.commit()
-                elif points:
-                    _failures[(b.id, "trip")] = time.monotonic()
-            return _answer(b, "trip", trip)
+            return _answer(b, "trip", data.get("trip") or await _work_out_trip(db, b, version(b) + 1))
 
         leg = LEGS.get(b.status)
         if leg is None:
@@ -232,6 +236,20 @@ async def route_for(db, b: Booking) -> dict:
         _store_live(b, leg, found, reroutes=0)
         await db.commit()
         return _answer(b, leg, found)
+
+
+async def for_admin(db, b: Booking) -> dict:
+    """stored(), after working out what the admin's Live Tracking map still needs. The apps
+    reuse it (the trip route when the driver starts at the pickup), so a route they would
+    ask for anyway is only asked for earlier."""
+    await route_for(db, b)
+    if b.status in (BookingStatus.ACCEPTED, BookingStatus.ARRIVED):
+        async with _lock(b.id):
+            await db.refresh(b)
+            if not (b.trip_route or {}).get("trip"):
+                # The apps draw the way to the pickup now, so nothing new for them to fetch.
+                await _work_out_trip(db, b, version(b))
+    return stored(b)
 
 
 def stored(b: Booking) -> dict:

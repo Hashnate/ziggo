@@ -26,7 +26,7 @@ from app.models import (
     MarketOrder,
     User,
 )
-from app.services import route_service
+from app.services import order_routes, route_service
 
 from . import food_tracking, market_orders
 from .food_tracking import _f, _iso, _minutes_since, _people, _rider_dict, human_minutes
@@ -166,6 +166,7 @@ def _order_job(kind: str, o, stage: dict, shop, people: tuple[dict, dict], now: 
         driver=_driver(rider, connected),
         amount=_f(o.final_amount) or 0.0,
         amount_label="Order",
+        route_version=order_routes.version(o),
         can_send=phase == "waiting",
         url=f"/admin/{'food' if kind == 'food' else 'market'}-orders/{o.id}",
     )
@@ -221,6 +222,27 @@ async def live_jobs(db: AsyncSession, now: datetime, connected: set) -> list[dic
     jobs += [_order_job("mart", o, s, o.vendor, people, now, connected) for o, s in mart]
     jobs.sort(key=lambda j: j["attention"] is None)
     return jobs
+
+
+async def road_route(db: AsyncSession, kind: str, job_id: int, now: datetime) -> Optional[dict]:
+    """The roads to draw for one job: {"version", "leg", "route", "trip"}, or None when
+    there is no such job. Asks Google for a road nobody has worked out yet, once."""
+    if kind in ("ride", "courier", "flash"):
+        b = await db.get(Booking, job_id)
+        return await route_service.for_admin(db, b) if b else None
+    if kind == "food":
+        q = select(FoodOrder).options(selectinload(FoodOrder.restaurant)).where(FoodOrder.id == job_id)
+        stage_of = food_tracking.order_stage
+    elif kind == "mart":
+        q = select(MarketOrder).options(selectinload(MarketOrder.vendor)).where(MarketOrder.id == job_id)
+        stage_of = market_orders.order_stage
+    else:
+        return None
+    o = (await db.execute(q)).scalars().first()
+    if o is None:
+        return None
+    shop = o.restaurant if kind == "food" else o.vendor
+    return await order_routes.route_for(db, o, shop, ORDER_PHASES.get(stage_of(o, now)["key"]))
 
 
 def job_totals(jobs: list[dict]) -> dict:

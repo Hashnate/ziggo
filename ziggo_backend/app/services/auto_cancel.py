@@ -27,7 +27,7 @@ from ..models import (
 from .ws_manager import manager
 from .gender_service import no_driver_payload, search_timeout_reason
 from .loyalty_service import refund_redeemed_points
-from . import merchant_order_alerts, passenger_location_service, route_service
+from . import merchant_order_alerts, order_routes, passenger_location_service, route_service
 
 # Customer-visible timeout. 5 minutes matches the locked design decision.
 STALE_AFTER_SECONDS = 300
@@ -145,6 +145,12 @@ async def _run_once() -> None:
                 print(f"[auto_cancel] deleted the route(s) of {cleared} finished booking(s)")
         except Exception as e:
             print(f"[auto_cancel] failed to delete finished routes: {e!r}")
+
+    async with AsyncSessionLocal() as db:
+        try:
+            await order_routes.forget_finished(db)
+        except Exception as e:
+            print(f"[auto_cancel] failed to delete finished delivery routes: {e!r}")
 
     # 1. Sweep stale PENDING food orders. FOR UPDATE: a restaurant tapping
     # Accept at the same moment either goes first (Postgres then re-checks the

@@ -37,6 +37,7 @@ from app.models import (
     User,
     UserRole,
 )
+from app.services import maps_service, order_routes, route_service
 from app.services.ws_manager import manager
 from ziggo_admin_panel import food_tracking, market_orders
 from ziggo_admin_panel import routes as admin_routes
@@ -123,6 +124,8 @@ async def test_live_tracking_counts_only_approved_drivers():
             assert _extract_span(html, "statOnline") == "1"
             assert _extract_span(html, "statOffline") == "2"
             assert _extract_span(html, "statTotal") == "3"
+            assert _extract_span(html, "listOnlineCount") == "1"
+            assert _extract_span(html, "listOfflineCount") == "2"
 
             feed_resp = await client.get("/admin/live-tracking/feed")
             assert feed_resp.status_code == 200
@@ -373,3 +376,148 @@ async def test_admin_sends_a_mart_order_to_the_nearest_rider(road):
 
     own = await w.order(MarketOrder, "LTMOWN", MarketOrderStatus.READY_FOR_PICKUP, delivery_mode="self")
     assert (await _call("POST", f"/admin/market-orders/{own.id}/send-to-rider")).status_code == 400
+
+
+# ---------- the roads drawn for each job ----------
+def _polyline(points):
+    out, last = "", (0, 0)
+    for lat, lng in points:
+        here = (round(lat * 1e5), round(lng * 1e5))
+        for v in (here[0] - last[0], here[1] - last[1]):
+            v = ~(v << 1) if v < 0 else v << 1
+            while v >= 0x20:
+                out += chr((0x20 | (v & 0x1F)) + 63)
+                v >>= 5
+            out += chr(v + 63)
+        last = here
+    return out
+
+
+@pytest.fixture
+def google(monkeypatch):
+    """Google's answer: a road with a bend in it, so it is never the straight line."""
+    asked = []
+
+    async def route(points):
+        if google.down:
+            return None
+        asked.append([(round(a, 3), round(b, 3)) for a, b in points])
+        (a, b), (c, d) = points[0], points[-1]
+        bent = [points[0], ((a + c) / 2, (b + d) / 2 + 0.004), points[-1]]
+        return {"polyline": _polyline(bent), "distance_m": 2500, "duration_s": 400, "steps": [{"instruction": "Left"}]}
+
+    google = SimpleNamespace(asked=asked, down=False)
+    monkeypatch.setattr(maps_service, "route", route)
+    for memo in (order_routes._failures, order_routes._last_reroute, route_service._failures):
+        memo.clear()
+    return google
+
+
+async def _road(kind, job_id):
+    resp = await _call("GET", f"/admin/live-tracking/jobs/{kind}/{job_id}/route")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+SHOP, HOME = (LAT, LNG), (round(LAT + 0.02, 3), LNG)
+at = lambda *p: [(round(a, 3), round(b, 3)) for a, b in p]
+
+
+@pytest.mark.parametrize("cls,kind", [(FoodOrder, "food"), (MarketOrder, "mart")])
+async def test_a_delivery_follows_the_road_and_asks_google_once_per_leg(road, google, cls, kind):
+    w = road
+    ready, out = (
+        (FoodOrderStatus.READY_FOR_PICKUP, FoodOrderStatus.OUT_FOR_DELIVERY) if kind == "food"
+        else (MarketOrderStatus.READY_FOR_PICKUP, MarketOrderStatus.OUT_FOR_DELIVERY)
+    )
+    o = await w.order(cls, "LTROAD", ready, delivery_mode="marketplace") if kind == "mart" else await w.order(cls, "LTROAD", ready)
+    waiting = await _road(kind, o.id)
+    assert waiting["leg"] is None and waiting["route"] is None and len(waiting["trip"]["points"]) == 3
+    assert google.asked == [at(SHOP, HOME)]
+
+    rider = w.drivers[4]  # 1.1 km north of the shop
+    o.driver_id = rider.id
+    await w.db.commit()
+    coming = await _road(kind, o.id)
+    assert coming["leg"] == "to_pickup" and len(coming["route"]["points"]) == 3 and coming["trip"] == waiting["trip"]
+    assert google.asked[1:] == [at((LAT + 0.01, LNG), SHOP)]
+    assert (await _road(kind, o.id)) == coming  # a second admin, or a refresh
+    assert len(google.asked) == 2
+    job = (await _jobs())[0]["LTROAD"]
+    assert job["route_version"] == coming["version"] == 2
+
+    # Sets off from the shop: the road worked out before is used, not asked for again.
+    rider.current_lat = Decimal(str(LAT))
+    o.status = out
+    await w.db.commit()
+    going = await _road(kind, o.id)
+    assert going["leg"] == "to_drop" and going["route"] == waiting["trip"] and len(google.asked) == 2
+
+    # Takes another road: asked again, but not more than once a minute.
+    rider.current_lat, rider.current_lng = Decimal(str(LAT + 0.01)), Decimal(str(LNG - 0.01))
+    await w.db.commit()
+    moved = await _road(kind, o.id)
+    assert moved["route"] != going["route"] and google.asked[2:] == [at((LAT + 0.01, LNG - 0.01), HOME)]
+    rider.current_lng = Decimal(str(LNG - 0.02))
+    await w.db.commit()
+    assert (await _road(kind, o.id)) == moved and len(google.asked) == 3
+
+    await w.db.refresh(o)
+    assert "steps" not in o.delivery_route["trip"]
+    await order_routes.forget_finished(w.db)
+    await w.db.refresh(o)
+    assert o.delivery_route
+    o.status = type(o.status).DELIVERED
+    await w.db.commit()
+    await order_routes.forget_finished(w.db)
+    await w.db.refresh(o)
+    assert o.delivery_route is None
+
+
+async def test_another_rider_gets_their_own_road_to_the_shop(road, google):
+    w = road
+    first, second = w.drivers[4], w.drivers[3]
+    second.current_lng = Decimal(str(LNG + 0.02))
+    o = await w.order(FoodOrder, "LTSWAP", FoodOrderStatus.READY_FOR_PICKUP, first)
+    a = await _road("food", o.id)
+    o.driver_id = second.id
+    await w.db.commit()
+    b = await _road("food", o.id)
+    assert b["leg"] == "to_pickup" and b["route"] != a["route"] and b["trip"] == a["trip"]
+    assert google.asked == [at(SHOP, HOME), at((LAT + 0.01, LNG), SHOP), at((LAT + 0.01, LNG + 0.02), SHOP)]
+
+
+async def test_no_road_from_google_is_not_asked_for_over_and_over(road, google):
+    w = road
+    google.down = True
+    o = await w.order(FoodOrder, "LTDOWN", FoodOrderStatus.READY_FOR_PICKUP, w.drivers[4])
+    for _ in range(2):
+        assert await _road("food", o.id) == {"version": 0, "leg": "to_pickup", "route": None, "trip": None}
+    google.down = False
+    assert (await _road("food", o.id))["trip"] is None and not google.asked  # still inside the 30 s pause
+    order_routes._failures.clear()
+    assert (await _road("food", o.id))["trip"] is not None
+    assert (await _call("GET", "/admin/live-tracking/jobs/food/999999999/route")).status_code == 404
+    assert (await _call("GET", "/admin/live-tracking/jobs/boat/1/route")).status_code == 404
+
+
+async def test_a_ride_shares_its_road_with_the_apps(road, google):
+    w = road
+    b = await w.booking("LTSHARE", BookingStatus.SEARCHING)
+    waiting = await _road("ride", b.id)
+    assert waiting["leg"] == "trip" and len(waiting["trip"]["points"]) == 3 and len(google.asked) == 1
+
+    b.status, b.driver_id = BookingStatus.ACCEPTED, w.drivers[0].id
+    await w.db.commit()
+    coming = await _road("ride", b.id)
+    assert coming["leg"] == "to_pickup" and coming["route"] and coming["trip"] == waiting["trip"] and len(google.asked) == 2
+    # The apps get the same road without another question to Google.
+    await w.db.refresh(b)
+    assert (await route_service.route_for(w.db, b))["version"] == coming["version"] and len(google.asked) == 2
+
+    # Accepted before anybody looked: the trip is added without making the apps fetch again.
+    late = await w.booking("LTOLD", BookingStatus.ACCEPTED, w.drivers[1])
+    await route_service.route_for(w.db, late)
+    version = route_service.version(late)
+    seen = await _road("ride", late.id)
+    assert seen["trip"] and seen["version"] == version

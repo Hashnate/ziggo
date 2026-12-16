@@ -9302,6 +9302,28 @@ async def admin_live_tracking_feed(
     }
 
 
+@router.get("/live-tracking/jobs/{kind}/{job_id}/route")
+async def admin_live_job_route(
+    kind: str,
+    job_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(current_admin),
+):
+    """The roads to draw for one job on the live-tracking map. Unlike the Bookings page's
+    route, one that nobody has worked out yet is asked from Google, once, and kept."""
+    from .live_jobs import road_route
+
+    found = await road_route(db, kind, job_id, datetime.now(timezone.utc))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {
+        "version": found["version"],
+        "leg": found["leg"],
+        "route": _route_for_map(found["route"]),
+        "trip": _route_for_map(found["trip"]),
+    }
+
+
 # ---------- Customer Map (Phase 2, feature 01) ----------
 # Superadmin and admin only: it shows customers' names and where they are, and
 # lets them reveal a phone (each reveal is logged). Data entry can't open it.

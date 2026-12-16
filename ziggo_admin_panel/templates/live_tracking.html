@@ -6,7 +6,7 @@
 {% block head %}
 <style>
     .lt [hidden] { display: none !important; }
-    .lt { color: #0f172a; font-size: 14px; }
+    .lt { color: #0f172a; font-size: 14px; scroll-margin-top: 90px; }
     .lt button { cursor: pointer; }
     .lt button:focus-visible, .lt a:focus-visible, .lt input:focus-visible { outline: 2px solid #1e3a8a; outline-offset: 2px; }
     .lt:fullscreen { background: #f5f7fb; padding: 16px; overflow: auto; }
@@ -38,15 +38,15 @@
     .lt-live.is-wait i { background: #d97706; }
     .lt-live.is-off i { background: #94a3b8; animation: none; }
 
-    .lt-main { display: flex; gap: 16px; align-items: stretch; height: max(520px, calc(100vh - 236px)); }
+    /* Short enough for the top of All Drivers to show under it. */
+    .lt-main { display: flex; gap: 16px; align-items: stretch; height: max(480px, calc(100vh - 316px)); margin-bottom: 20px; }
     .lt-mapbox { position: relative; flex: 1 1 560px; min-width: 0; border-radius: 18px; overflow: hidden; border: 1px solid #d9e0ec; background: #eef4ea; }
     #liveMap { position: absolute; inset: 0; }
     .lt-panel { flex: 0 1 380px; min-width: 300px; background: #fff; border: 1px solid #e5e9f2; border-radius: 18px; overflow: auto; }
     @media (min-width: 1024px) {
         .lt-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-        .lt { margin-bottom: -72px; }  /* the page keeps room for a phone's bottom bar */
         .lt:fullscreen { display: flex; flex-direction: column; margin: 0; }
-        .lt:fullscreen .lt-main { flex: 1 1 0; height: auto; min-height: 460px; }
+        .lt:fullscreen .lt-main { flex: 1 1 0; height: auto; min-height: 460px; margin-bottom: 0; }
     }
     @media (max-width: 1279px) {
         .lt-kpi { padding: 12px; gap: 10px; }
@@ -92,6 +92,9 @@
     .lt-veh.lost img { filter: grayscale(1); opacity: .45; }
     .lt-veh.lost .dot { background: #94a3b8; }
     .lt-veh.lost.job { border-style: dashed; }
+    .lt-veh.off { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
+    .lt-veh.off img { width: 26px; height: 26px; filter: grayscale(1); opacity: .5; }
+    .lt-veh.off .dot { display: none; }
     .lt-wait { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: #d97706; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35); display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .lt-wait::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #d97706; animation: ltPulse 1.4s ease-out infinite; pointer-events: none; }
     .lt-pin { position: absolute; transform: translate(-50%, -50%); }
@@ -156,6 +159,37 @@
     .lt-who span { font-size: 12px; color: #64748b; }
     .lt-acts { display: flex; gap: 8px; flex-wrap: wrap; }
     .lt-acts > * { flex: 1 1 130px; }
+
+    /* All Drivers, under the map */
+    .lt-all { background: #fff; border: 1px solid #e5e9f2; border-radius: 18px; overflow: hidden; }
+    .lt-all-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e5e9f2; }
+    .lt-all-h .who { display: flex; align-items: center; gap: 12px; }
+    .lt-all-h h3 { margin: 0; font-size: 16px; font-weight: 700; }
+    .lt-all-h p { margin: 2px 0 0; font-size: 12px; color: #64748b; }
+    .lt-all-h .find { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .lt-all-h input { width: 256px; max-width: 100%; padding: 9px 12px; border: 1px solid #d9e0ec; border-radius: 12px; font-size: 13px; }
+    .lt-all-h .lt-seg { margin: 0; }
+    .lt-all-h .lt-seg button { flex: none; padding: 7px 14px; }
+    .lt-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px; padding: 20px; }
+    .lt-dc { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; text-align: left; border: 1px solid #e5e9f2; border-radius: 16px; background: #fff; content-visibility: auto; contain-intrinsic-size: auto 130px; }
+    .lt-dc:hover { border-color: #94a3b8; }
+    .lt-dc .top, .lt-dc .mid { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .lt-dc .mid { justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: #1e3a8a; }
+    .lt-dc .lt-ico { flex-basis: 44px; height: 44px; }
+    .lt-dc .lt-ico img { width: 38px; height: 38px; }
+    .lt-dc.inactive .lt-ico img { filter: grayscale(1); opacity: .55; }
+    .lt-dc .name { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+    .lt-dc .name b, .lt-dc .name span, .lt-dc .mid > span:first-child, .lt-dc .job { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lt-dc .name b { font-size: 14px; font-weight: 600; }
+    .lt-dc .name span { font-size: 12px; color: #64748b; }
+    .lt-dc .on { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #16a34a; }
+    .lt-dc.inactive .on { background: #cbd5e1; }
+    .lt-dc .state { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .04em; background: #dcfce7; color: #166534; }
+    .lt-dc.inactive .state { background: #f1f5f9; color: #64748b; }
+    .lt-dc .job { padding: 5px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; }
+    .lt-dc .seen { font-size: 11px; color: #64748b; }
+    .lt-dc .seen b { font-weight: 600; color: #b91c1c; }
+    .lt-dc .seen i { font-style: normal; font-weight: 600; color: #c2410c; }
 </style>
 {% endblock %}
 
@@ -200,6 +234,7 @@
             </div>
             <div class="lt-tools">
                 <button type="button" class="lt-float" id="routesBtn" aria-pressed="true">Routes: On</button>
+                <button type="button" class="lt-float" id="inactiveBtn" aria-pressed="false">Show inactive</button>
                 <button type="button" class="lt-float" id="pauseBtn">Pause</button>
                 <button type="button" class="lt-float" id="fitBtn" title="Show everything on the map">Fit all</button>
                 <button type="button" class="lt-float" id="fullBtn" title="Fullscreen" aria-label="Fullscreen"><i class="fas fa-expand"></i></button>
@@ -213,6 +248,7 @@
                 <span><i style="background:#db2777"></i>Mart</span>
                 <span><i style="background:#16a34a"></i>Idle driver</span>
                 <span><i style="background:#94a3b8"></i>No signal</span>
+                <span id="legendInactive" hidden><i style="background:#cbd5e1"></i>Inactive</span>
             </div>
             <div class="lt-toast" id="ltToast" role="status" hidden></div>
         </section>
@@ -246,6 +282,29 @@
         </div>
     </div>
 </div>
+
+<section class="lt lt-all" id="allDrivers" aria-label="All drivers">
+    <div class="lt-all-h">
+        <div class="who">
+            <span class="lt-ico" style="background:#e0e7ff;color:#1e3a8a"><i class="fas fa-users"></i></span>
+            <div>
+                <h3>All Drivers</h3>
+                <p><span id="listOnlineCount">{{ online_drivers|num }}</span> active · <span id="listOfflineCount">{{ offline_drivers|num }}</span> inactive</p>
+            </div>
+        </div>
+        <div class="find">
+            <input type="search" id="driverSearch" placeholder="Search by name, plate, phone…" aria-label="Search all drivers">
+            <div class="lt-seg" id="listFilters">
+                <button type="button" data-list="all" class="on">All</button>
+                <button type="button" data-list="online">Active</button>
+                <button type="button" data-list="offline">Inactive</button>
+                <button type="button" data-list="food">Food</button>
+            </div>
+        </div>
+    </div>
+    <div class="lt-cards" id="driversGrid"></div>
+    <div class="lt-empty" id="driversEmpty" hidden>No drivers match.</div>
+</section>
 {% endblock %}
 
 {% block scripts %}
@@ -288,7 +347,7 @@
     const vehicles = new Map();  // id -> Vehicle on the map
     const waits = new Map();     // job key -> marker at the pickup of a job nobody has yet
     const lines = new Map();     // job key -> its route lines
-    const routes = new Map();    // job key -> { sig, leg, live, trip } from the server
+    const routes = new Map();    // job key -> { leg, live, trip, version, stage, busy, again, off }
     const movers = new Set();
     const firstSeenLeft = new Map();
 
@@ -296,8 +355,9 @@
     let map = null, Vehicle = null, Tag = null;
     let pins = [];
     let filter = 'all', sel = null;          // sel: { job: key } or { driver: id }
-    let showRoutes = true, paused = false, following = false;
+    let showRoutes = true, showInactive = false, paused = false, following = false;
     let driverTab = 'online', driverSearch = '';
+    let listFilter = 'all', listSearch = '', listSeen = false, listStale = true;
     let clockOffset = 0, lastUpdate = null;
     let wsUp = false, feedOk = true, loggedOut = false, everLoaded = false, opened = false;
 
@@ -441,9 +501,8 @@
     function livePath(j) {
         const r = routes.get(j.key);
         if (!r) return null;
-        if (r.leg === 'to_pickup' && j.phase === 'to_pickup') return r.live;
-        if (r.leg === 'to_drop' && j.phase === 'to_drop') return r.live || r.trip;
-        return null;
+        if (r.leg === j.phase && r.live) return r.live;
+        return j.phase === 'to_drop' ? r.trip : null;
     }
     function straightLength(points) {
         let m = 0;
@@ -550,11 +609,11 @@
                 const type = job && TYPES[job.type];
                 const state = signalOf(d);
                 const on = this.id === selectedDriverId();
-                this.el.className = 'lt-veh' + (job ? ' job' : '') + (on ? ' sel' : '') + (state === 'lost' ? ' lost' : '');
+                this.el.className = 'lt-veh' + (job ? ' job' : '') + (on ? ' sel' : '') + (state === 'lost' ? ' lost' : '') + (state === 'offline' && !on ? ' off' : '');
                 const color = type ? type.color : '#16a34a';
                 this.el.style.setProperty('--c', color);
                 this.el.style.setProperty('--halo', color + '55');
-                this.el.style.zIndex = on ? 40 : job ? 20 : 10;
+                this.el.style.zIndex = on ? 40 : job ? 20 : state === 'offline' ? 5 : 10;
                 this.el.dataset.driver = this.id;
                 const src = vehicleImage(d.vehicle_type);
                 if (this.img.getAttribute('src') !== src) this.img.src = src;
@@ -634,7 +693,7 @@
         if (!has(d)) return false;
         if (d.id === selectedDriverId()) return true;
         const job = jobOf(d.id);
-        if (filter === 'all' || filter === 'driver') return d.is_online || !!job;
+        if (filter === 'all' || filter === 'driver') return d.is_online || !!job || showInactive;
         return jobs.some(j => j.driver && j.driver.id === d.id && matches(j));
     }
     function syncVehicles() {
@@ -704,8 +763,10 @@
         const r = routes.get(j.key);
         const color = TYPES[j.type].color;
         const path = livePath(j);
+        // Solid is the road. Dashed is a straight guess, drawn only when no road is known.
+        if (!r || (r.busy && !r.live && !r.trip)) return;
         const pos = j.driver && !j.queued ? shownPosition(j.driver.id) : null;
-        const trip = r && r.trip ? r.trip.pts : [j.pickup, ...j.stops, j.drop].filter(has);
+        const trip = r.trip ? r.trip.pts : [j.pickup, ...j.stops, j.drop].filter(has);
         let ahead = null, driven = null, later = null;
         if (j.phase === 'to_pickup' || j.phase === 'to_drop') {
             const here = path && pos ? locate(path, pos, 120, 0) : null;
@@ -714,16 +775,16 @@
                 driven = on ? [...cut(path, 0, here.along).slice(0, -1), pos] : null;
             } else if (path) {
                 ahead = path.pts;
-            } else if (pos) {
+            } else if (pos && !r.busy) {
                 ahead = [pos, ...pointsAhead(j)];
             }
         }
         if (j.phase !== 'to_drop') later = trip;
-        line(set, 'later', later, { color, weight: 3, opacity: on ? .55 : .4, dash: true, z: 4 });
+        line(set, 'later', later, { color, weight: r.trip ? 4 : 3, opacity: on ? .45 : .35, dash: !r.trip, z: 4 });
         line(set, 'driven', driven, { color: '#94a3b8', weight: 4, opacity: .8, z: 5 });
         line(set, 'ahead', ahead, on
             ? { color, weight: path ? 6 : 3, opacity: .95, dash: !path, z: 8 }
-            : { color, weight: 3, opacity: .55, dash: true, z: 6 });
+            : { color, weight: path ? 4 : 3, opacity: path ? .75 : .55, dash: !path, z: 6 });
     }
     function syncLines() {
         if (!map) return;
@@ -739,16 +800,27 @@
         show.forEach(j => drawLines(j, chosen === j));
     }
 
-    // The road route the driver and customer apps already have. It is read from our own
-    // server, which never asks Google for it here, so opening this page costs nothing.
+    // A rider on a food or Mart delivery who has left the drawn road for two refreshes in
+    // a row. For rides and parcels the server notices this itself.
+    function leftTheRoad(j, known) {
+        const path = (j.type === 'food' || j.type === 'mart') && livePath(j);
+        const d = path && j.driver && drivers.get(j.driver.id);
+        known.off = has(d) && !locate(path, d, 60, 0) ? (known.off || 0) + 1 : 0;
+        return known.off >= 2;
+    }
+    // The road comes from our own server, which keeps one per job and leg and asks Google
+    // only for a road nobody has asked for yet. Asked again here only when the job moves on.
     async function fetchRoute(j) {
-        if (!j.route_version || j.type === 'food' || j.type === 'mart') return;
-        const sig = j.route_version + j.status;
         const known = routes.get(j.key);
-        if (known && known.sig === sig) return;
-        routes.set(j.key, { ...(known || {}), sig });
+        const stage = [j.phase, j.status, j.driver ? j.driver.id : ''].join();
+        if (known) {
+            if (known.busy) return;
+            const same = known.stage === stage && known.version >= j.route_version;
+            if (same && !(known.again && Date.now() > known.again) && !leftTheRoad(j, known)) return;
+        }
+        routes.set(j.key, { ...(known || {}), busy: true });
         try {
-            const r = await fetch(`/admin/bookings/${j.id}/route`, { headers: { Accept: 'application/json' }, redirect: 'manual' });
+            const r = await fetch(`/admin/live-tracking/jobs/${j.type}/${j.id}/route`, { headers: { Accept: 'application/json' }, redirect: 'manual' });
             if (!r.ok) throw new Error('HTTP ' + r.status);
             const data = await r.json();
             const read = x => {
@@ -757,11 +829,14 @@
                 p.seconds = x.duration_s;
                 return p;
             };
-            routes.set(j.key, { sig, leg: data.leg, live: read(data.route), trip: read(data.trip) });
-            if (!paused) { syncLines(); renderPanel(); }
+            const got = { stage, version: data.version, leg: data.leg, live: read(data.route), trip: read(data.trip) };
+            const missing = j.phase === 'to_drop' ? !got.live && !got.trip : !got.trip || (j.phase === 'to_pickup' && !got.live);
+            if (missing) got.again = Date.now() + 60000;
+            routes.set(j.key, got);
         } catch (e) {
-            routes.delete(j.key);  // tried again on the next refresh
+            routes.set(j.key, { ...(known || {}), stage, version: j.route_version, again: Date.now() + FEED_MS });
         }
+        if (!paused) { syncLines(); renderPanel(); }
     }
 
     // ---------- view ----------
@@ -958,6 +1033,44 @@
         setHtml($('ltDriverRows'), driverRows());
     }
 
+    // ---------- All Drivers, under the map ----------
+    function listJob(d) {
+        const j = jobOf(d.id);
+        if (j) return { type: j.type, text: `${j.label} ${j.ref} · ${j.stage}` };
+        // A rider can have an order that is not on the road yet.
+        const type = d.job && ({ parcel: 'flash' }[d.job.kind] || d.job.kind);
+        return TYPES[type] ? { type, text: `${d.job.ref} · ${d.job.label}` } : null;
+    }
+    function driverCard(d) {
+        const job = listJob(d), lost = d.is_online && signalOf(d) === 'lost';
+        return `<button type="button" class="lt-dc${d.is_online ? '' : ' inactive'}" data-driver="${d.id}">
+            <span class="top"><span class="lt-ico"><img src="${vehicleImage(d.vehicle_type)}" alt="" loading="lazy"></span>
+                <span class="name"><b>${esc(d.name)}</b><span>${esc(d.phone || 'No phone')}</span></span><span class="on"></span></span>
+            <span class="mid"><span>${esc(vehicleName(d.vehicle_type))} · ${esc(d.vehicle_number || 'no plate')}</span><span class="state">${d.is_online ? 'ACTIVE' : 'INACTIVE'}</span></span>
+            ${job ? `<span class="job" style="background:${TYPES[job.type].tint};color:${TYPES[job.type].ink}">${esc(job.text)}</span>` : ''}
+            <span class="seen">${d.driver_type === 'delivery' ? '<i>Delivery rider</i> · ' : ''}${lost ? '<b>No signal</b> · ' : ''}${has(d) ? 'Last update ' + ago(d.last_seen) : 'No location yet'}</span>
+        </button>`;
+    }
+    function renderAllDrivers() {
+        if (!listSeen || !everLoaded) { listStale = true; return; }  // drawn once it is scrolled to
+        listStale = false;
+        const all = [...drivers.values()].filter(d => !d.extra);
+        const online = all.filter(d => d.is_online).length;
+        $('listOnlineCount').textContent = num(online);
+        $('listOfflineCount').textContent = num(all.length - online);
+        const q = listSearch.trim().toLowerCase();
+        const list = all.filter(d => {
+            if (listFilter === 'online' && !d.is_online) return false;
+            if (listFilter === 'offline' && d.is_online) return false;
+            const job = listFilter === 'food' || q ? listJob(d) : null;
+            if (listFilter === 'food' && !(job && job.type === 'food')) return false;
+            return !q || [d.name, d.phone, d.vehicle_number, d.vehicle_type, job ? job.text : ''].join(' ').toLowerCase().includes(q);
+        }).sort((a, b) => (b.is_online - a.is_online) || a.name.localeCompare(b.name));
+        setHtml($('driversGrid'), list.map(driverCard).join(''));
+        $('driversGrid').hidden = !list.length;
+        $('driversEmpty').hidden = !!list.length;
+    }
+
     function whoHtml(d) {
         const live = drivers.get(d.id) || d;
         const rating = d.rating ? ` · ${Number(d.rating).toFixed(1)} rating` : '';
@@ -1093,7 +1206,7 @@
         }
         if (sel && sel.job) sel.ref = jobByKey(sel.job).ref;
         jobs.forEach(fetchRoute);
-        if (!paused || gone) renderAll();
+        if (!paused || gone) { renderAll(); renderAllDrivers(); }
         if (map && !opened) { opened = true; busiestArea(); }
     }
 
@@ -1166,14 +1279,14 @@
             if (paused) return;
             renderLive();
             const v = vehicles.get(d.id);
-            if (wasOnline !== cur.is_online || !v) renderAll();
+            if (wasOnline !== cur.is_online || !v) { renderAll(); renderAllDrivers(); }
             else if (was !== signalOf(cur)) { v.dress(); renderPanel(); }
         } else if (event === 'driver_status_update') {
             const cur = drivers.get(d.id);
             if (!cur) { loadFeedSoon(); return; }
             cur.is_online = !!d.is_online;
             lastUpdate = serverNow();
-            if (!paused) renderAll();
+            if (!paused) { renderAll(); renderAllDrivers(); }
             loadFeedSoon();
         } else if (event === 'booking_created' || event === 'booking_status_update' || event === 'driver_joined') {
             loadFeedSoon();
@@ -1308,17 +1421,44 @@
         renderDrivers();
     });
 
+    $('listFilters').addEventListener('click', e => {
+        const b = e.target.closest('[data-list]');
+        if (!b) return;
+        listFilter = b.dataset.list;
+        $('listFilters').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+        renderAllDrivers();
+    });
+    $('driverSearch').addEventListener('input', e => { listSearch = e.target.value; renderAllDrivers(); });
+    $('driversGrid').addEventListener('click', e => {
+        const card = e.target.closest('[data-driver]');
+        if (!card) return;
+        pickVehicle(Number(card.dataset.driver));
+        $('ltRoot').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    new IntersectionObserver(seen => {
+        listSeen = seen[seen.length - 1].isIntersecting;
+        if (listSeen && listStale) renderAllDrivers();
+    }, { rootMargin: '300px' }).observe($('allDrivers'));
+
     $('routesBtn').addEventListener('click', () => {
         showRoutes = !showRoutes;
         $('routesBtn').textContent = 'Routes: ' + (showRoutes ? 'On' : 'Off');
         $('routesBtn').setAttribute('aria-pressed', showRoutes);
         syncLines();
     });
+    $('inactiveBtn').addEventListener('click', () => {
+        showInactive = !showInactive;
+        $('inactiveBtn').textContent = showInactive ? 'Hide inactive' : 'Show inactive';
+        $('inactiveBtn').setAttribute('aria-pressed', showInactive);
+        $('legendInactive').hidden = !showInactive;
+        if (showInactive && filter !== 'all' && filter !== 'driver') setFilter('all');
+        syncVehicles();
+    });
     $('pauseBtn').addEventListener('click', () => {
         paused = !paused;
         $('pauseBtn').textContent = paused ? 'Resume live' : 'Pause';
         $('pauseBtn').classList.toggle('on', paused);
-        if (!paused) { catchUp(); renderAll(); loadFeed(); }
+        if (!paused) { catchUp(); renderAll(); renderAllDrivers(); loadFeed(); }
         renderLive();
     });
     $('fitBtn').addEventListener('click', () => {

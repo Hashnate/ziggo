@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     DECIMAL,
     ForeignKey,
+    JSON,
     Text,
     Enum as SQLEnum,
 )
@@ -161,6 +162,8 @@ class MarketOrder(Base):
     ready_at = Column(DateTime(timezone=True))
     picked_up_at = Column(DateTime(timezone=True))
     delivered_at = Column(DateTime(timezone=True))
+    # The delivery's road routes for the admin map, while it is on (order_routes).
+    delivery_route = Column(JSON(none_as_null=True), nullable=True)
 
     vendor = relationship("MarketVendor", back_populates="orders")
     items = relationship("MarketOrderItem", back_populates="order", cascade="all, delete-orphan")

@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     DECIMAL,
     ForeignKey,
+    JSON,
     Text,
     Table,
     UniqueConstraint,
@@ -165,6 +166,8 @@ class FoodOrder(Base):
     rider_assigned_at = Column(DateTime(timezone=True))
     cancelled_at = Column(DateTime(timezone=True))
     cancelled_by = Column(String(20))
+    # The delivery's road routes for the admin map, while it is on (order_routes).
+    delivery_route = Column(JSON(none_as_null=True), nullable=True)
 
     items = relationship("FoodOrderItem", back_populates="order", cascade="all, delete-orphan")
     restaurant = relationship("Restaurant", back_populates="orders")
