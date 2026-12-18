@@ -32,12 +32,15 @@ from app.models import (
     FoodOrder,
     FoodOrderItem,
     FoodOrderStatus,
+    LoyaltyTransaction,
     MenuItem,
     Notification,
     Restaurant,
     User,
     UserRole,
+    WalletTransaction,
 )
+from app.services import maps_service, order_routes
 from app.services.ws_manager import manager
 from ziggo_admin_panel import food_tracking
 from ziggo_admin_panel import routes as admin_routes
@@ -49,8 +52,11 @@ REST_LAT, REST_LNG = 6.9147, 79.8778
 
 async def _clean(db):
     users = select(User.id).where(User.phone_number.in_(PHONES))
+    custs = select(Customer.id).where(Customer.user_id.in_(users))
     await db.execute(delete(FoodOrder).where(FoodOrder.order_ref.in_(REFS)))
     await db.execute(delete(Restaurant).where(Restaurant.name.like("Track Test %")))
+    await db.execute(delete(LoyaltyTransaction).where(LoyaltyTransaction.customer_id.in_(custs)))
+    await db.execute(delete(WalletTransaction).where(WalletTransaction.user_id.in_(users)))
     await db.execute(delete(Notification).where(Notification.user_id.in_(users)))
     await db.execute(delete(Driver).where(Driver.user_id.in_(users)))
     await db.execute(delete(Customer).where(Customer.user_id.in_(users)))
@@ -257,6 +263,12 @@ async def _get(app, url):
         return await c.get(url)
 
 
+async def _post(app, url, json=None):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as c:
+        return await c.post(url, json=json)
+
+
 async def test_feed_stages_attention_and_totals(world):
     w = world
     rid = w.restaurant.id
@@ -378,3 +390,89 @@ async def test_a_logging_failure_never_stops_dispatch(world, monkeypatch):
     await w.db.commit()  # the caller's transaction is still usable
     assert [s[0] for s in w.sent if s[1] == "new_ride_request"] == [w.near_u.id]
     assert await _logs(w, o.id) == []
+
+
+def _encode_poly(points):
+    out, last = "", (0, 0)
+    for lat, lng in points:
+        here = (round(lat * 1e5), round(lng * 1e5))
+        for v in (here[0] - last[0], here[1] - last[1]):
+            v = ~(v << 1) if v < 0 else v << 1
+            while v >= 0x20:
+                out += chr((0x20 | (v & 0x1F)) + 63)
+                v >>= 5
+            out += chr(v + 63)
+        last = here
+    return out
+
+
+async def test_food_order_road_route(world, monkeypatch):
+    w = world
+    asked = []
+    order_routes._failures.clear()
+    order_routes._last_reroute.clear()
+
+    async def fake_route(points):
+        asked.append(points)
+        (a, b), (c, d) = points[0], points[-1]
+        bent = [points[0], ((a + c) / 2, (b + d) / 2 + 0.004), points[-1]]
+        return {"polyline": _encode_poly(bent), "distance_m": 2500, "duration_s": 420, "steps": [{"x": 1}]}
+
+    monkeypatch.setattr(maps_service, "route", fake_route)
+    o = await _order(w, REFS[9], status=FoodOrderStatus.READY_FOR_PICKUP)
+
+    r1 = await _get(_admin_app(), f"/admin/food-orders/{o.id}/route")
+    assert r1.status_code == 200
+    j1 = r1.json()
+    assert j1["version"] == 1 and j1["trip"] is not None
+    assert len(j1["trip"]["points"]) == 3 and len(asked) == 1
+
+    # Cached on FoodOrder.delivery_route: second fetch does not call Google again.
+    r2 = await _get(_admin_app(), f"/admin/food-orders/{o.id}/route")
+    assert r2.status_code == 200 and r2.json()["version"] == 1 and len(asked) == 1
+
+    feed = (await _get(_admin_app(), f"/admin/food-orders/{o.id}/feed")).json()
+    assert feed["route_version"] == 1 and feed["can_cancel"] is True
+
+
+async def test_admin_cancel_food_order_permissions_and_refunds(world):
+    w = world
+    o = await _order(
+        w, REFS[9], status=FoodOrderStatus.READY_FOR_PICKUP, driver=w.near,
+        redeem_points=100, redeem_discount=Decimal("50.00"),
+        delivery_route={"version": 1, "trip": {"polyline": "abc"}},
+    )
+    o.payment_method = "wallet"
+    o.payment_status = "paid"
+    await w.db.commit()
+
+    # Data entry cannot see Cancel button or call cancel endpoint.
+    de_page = await _get(_admin_app("data_entry"), f"/admin/food-orders/{o.id}")
+    assert de_page.status_code == 200 and 'id="cancelOrderBtn"' not in de_page.text
+    de_feed = (await _get(_admin_app("data_entry"), f"/admin/food-orders/{o.id}/feed")).json()
+    assert de_feed["can_cancel"] is False
+    denied = await _post(_admin_app("data_entry"), f"/admin/food-orders/{o.id}/cancel", json={"reason": "Test"})
+    assert denied.status_code == 403
+
+    # Admin sees Cancel button and can cancel with refunds + notifications.
+    adm_page = await _get(_admin_app("admin"), f"/admin/food-orders/{o.id}")
+    assert adm_page.status_code == 200 and 'id="cancelOrderBtn"' in adm_page.text
+    res = await _post(_admin_app("admin"), f"/admin/food-orders/{o.id}/cancel", json={"reason": "Test order"})
+    assert res.status_code == 200 and res.json() == {"ok": True, "status": "cancelled"}
+
+    refreshed = (await w.db.execute(select(FoodOrder).where(FoodOrder.id == o.id).execution_options(populate_existing=True))).scalars().one()
+    assert refreshed.status == FoodOrderStatus.CANCELLED
+    assert refreshed.cancelled_by == "admin" and refreshed.cancellation_reason == "Test order"
+    assert refreshed.payment_status == "refunded" and refreshed.redeem_points == 0
+    assert refreshed.delivery_route is None
+
+    cust = (await w.db.execute(select(Customer).where(Customer.id == w.customer.id).execution_options(populate_existing=True))).scalars().one()
+    assert cust.wallet_balance == Decimal("900.00") and cust.loyalty_points == 100
+
+    feed = (await _get(_admin_app("admin"), f"/admin/food-orders/{o.id}/feed")).json()
+    assert feed["can_cancel"] is False
+    assert feed["cancel"]["by"] == "Ziggo admin" and feed["cancel"]["reason"] == "Test order"
+    assert {s[0] for s in w.sent if s[1] == "order_update"} == {w.cust_user.id, w.owner.id, w.near_u.id}
+
+    again = await _post(_admin_app("superadmin"), f"/admin/food-orders/{o.id}/cancel", json={"reason": "Twice"})
+    assert again.status_code == 400

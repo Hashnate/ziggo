@@ -5,7 +5,9 @@
 /admin/food-orders/{id}     one order: live map with the rider, timeline,
                             dispatch history, items
 /admin/food-orders/{id}/feed
+/admin/food-orders/{id}/route          road polyline for the order's Live map
 /admin/food-orders/{id}/send-to-rider   offer it to the nearest rider again
+/admin/food-orders/{id}/cancel          admin cancels an active order (non-data-entry only)
 
 driver_jobs() tells Live Tracking what each driver is doing right now.
 
@@ -64,6 +66,7 @@ CANCELLED_BY = {
     "restaurant": "the restaurant",
     "rider": "the rider",
     "system": "Ziggo (restaurant didn't answer)",
+    "admin": "Ziggo admin",
 }
 TRIGGERS = {
     "ready": "Restaurant marked it ready",
@@ -437,6 +440,7 @@ async def food_order_page(
             "active_page": "food-orders",
             "order_id": o.id,
             "order_ref": o.order_ref,
+            "can_cancel": adminp.can_see_business_totals(admin),
             "google_maps_api_key": (settings.GOOGLE_MAPS_BROWSER_KEY or settings.GOOGLE_MAPS_API_KEY or ""),
         },
     )
@@ -486,6 +490,8 @@ async def food_order_feed(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(adminp.current_admin),
 ):
+    from app.services import order_routes
+
     o = await _load_order(db, order_id)
     if o is None:
         return JSONResponse({"detail": "Food order not found"}, status_code=404)
@@ -555,6 +561,8 @@ async def food_order_feed(
         "ref": o.order_ref,
         "status": o.status.value,
         "stage": stage,
+        "can_cancel": o.status in ACTIVE and adminp.can_see_business_totals(admin),
+        "route_version": order_routes.version(o),
         "created_at": _iso(o.created_at),
         "self_pickup": bool(o.is_self_pickup),
         "restaurant": {
@@ -600,6 +608,31 @@ async def food_order_feed(
     }
 
 
+@router.get("/food-orders/{order_id}/route")
+async def food_order_route(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(adminp.current_admin),
+):
+    """Road polyline for the Food Order Live map, cached on FoodOrder.delivery_route."""
+    from app.services import order_routes
+
+    o = await _load_order(db, order_id)
+    if o is None:
+        raise HTTPException(status_code=404, detail="Food order not found")
+    if o.status not in ACTIVE or o.is_self_pickup:
+        return {"version": order_routes.version(o), "leg": None, "route": None, "trip": None}
+    stage = order_stage(o, datetime.now(timezone.utc))["key"]
+    phase = {"to_restaurant": "to_pickup", "delivering": "to_drop"}.get(stage, "waiting")
+    found = await order_routes.route_for(db, o, o.restaurant, phase)
+    return {
+        "version": found["version"],
+        "leg": found["leg"],
+        "route": adminp._route_for_map(found["route"]),
+        "trip": adminp._route_for_map(found["trip"]),
+    }
+
+
 @router.post("/food-orders/{order_id}/send-to-rider")
 async def admin_food_order_send_to_rider(
     order_id: int,
@@ -620,6 +653,109 @@ async def admin_food_order_send_to_rider(
     offered = await resend_to_riders(db, o, r, trigger="admin")
     await db.commit()
     return JSONResponse({"ok": True, "offered": len(offered), "message": await offered_message(db, offered)})
+
+
+async def _read_cancel_reason(request: Request) -> str:
+    reason = "Cancelled by Ziggo Admin"
+    try:
+        ct = request.headers.get("content-type", "")
+        if "application/json" in ct:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("reason"):
+                reason = str(body["reason"]).strip()
+        else:
+            form = await request.form()
+            if form.get("reason"):
+                reason = str(form["reason"]).strip()
+    except Exception:
+        pass
+    return (reason or "Cancelled by Ziggo Admin")[:255]
+
+
+@router.post("/food-orders/{order_id}/cancel")
+async def admin_food_order_cancel(
+    order_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(adminp.current_admin),
+):
+    """Cancel an active food order (Admin / Superadmin only), refunding wallet and
+    redeemed loyalty points and notifying customer, restaurant, and rider."""
+    from app.api.v1.restaurant import _refund_wallet_if_needed
+    from app.models import Notification
+    from app.services.loyalty_service import refund_redeemed_points
+    from app.services.ws_manager import manager
+
+    if not adminp.can_see_business_totals(admin):
+        raise HTTPException(status_code=403, detail="Only admins can cancel food orders")
+
+    reason = await _read_cancel_reason(request)
+    o = (
+        await db.execute(
+            select(FoodOrder)
+            .options(selectinload(FoodOrder.restaurant))
+            .where(FoodOrder.id == order_id)
+            .with_for_update()
+        )
+    ).scalars().first()
+    if o is None:
+        raise HTTPException(status_code=404, detail="Food order not found")
+    if o.status not in ACTIVE:
+        raise HTTPException(status_code=400, detail=f"Cannot cancel order: current status is {o.status.value}")
+
+    o.status = S.CANCELLED
+    o.cancelled_at = datetime.now(timezone.utc)
+    o.cancelled_by = "admin"
+    o.cancellation_reason = reason
+    o.delivery_route = None
+
+    await _refund_wallet_if_needed(db, o, reason="cancelled by admin")
+    await refund_redeemed_points(
+        db, o, source_kind="food_order", description=f"Refund — {o.order_ref} cancelled by admin"
+    )
+    await db.commit()
+    await db.refresh(o)
+
+    c = (await db.execute(select(Customer).where(Customer.id == o.customer_id))).scalars().first() if o.customer_id else None
+    added_notifs = False
+    if c:
+        await manager.send(
+            c.user_id,
+            "order_update",
+            {"food_order_id": o.id, "order_ref": o.order_ref, "status": o.status.value, "reason": reason, "cancelled_by": "admin"},
+        )
+        db.add(Notification(
+            user_id=c.user_id,
+            title="Order Cancelled by Admin",
+            body=f"Order {o.order_ref} was cancelled by Ziggo Admin. Reason: {reason}",
+            type="order_update",
+        ))
+        added_notifs = True
+    if o.restaurant and o.restaurant.owner_id:
+        await manager.send(
+            o.restaurant.owner_id,
+            "order_update",
+            {"food_order_id": o.id, "order_ref": o.order_ref, "status": o.status.value, "audience": "merchant", "reason": reason},
+        )
+    if o.driver_id:
+        drv = (await db.execute(select(Driver).where(Driver.id == o.driver_id))).scalars().first()
+        if drv:
+            await manager.send(
+                drv.user_id,
+                "order_update",
+                {"food_order_id": o.id, "order_ref": o.order_ref, "status": o.status.value, "reason": reason},
+            )
+            db.add(Notification(
+                user_id=drv.user_id,
+                title="Order Cancelled by Admin",
+                body=f"Order {o.order_ref} was cancelled by Ziggo Admin.",
+                type="order_update",
+            ))
+            added_notifs = True
+    if added_notifs:
+        await db.commit()
+
+    return JSONResponse({"ok": True, "status": o.status.value})
 
 
 async def driver_jobs(db: AsyncSession) -> dict[int, dict]:
