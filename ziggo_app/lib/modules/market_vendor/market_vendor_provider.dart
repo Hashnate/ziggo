@@ -80,6 +80,7 @@ class MarketVendorProvider extends ChangeNotifier {
       final event = data['event'];
       if (event == 'new_market_order' ||
           event == 'merchant_order_reminder' ||
+          event == 'merchant_order_answered' ||
           event == 'market_order_update') {
         _onWsEvent({'event': event, 'data': data});
       }
@@ -108,7 +109,7 @@ class MarketVendorProvider extends ChangeNotifier {
       loadTodayStats();
       return;
     }
-    if (event == 'merchant_order_reminder') {
+    if (event == 'merchant_order_reminder' || event == 'merchant_order_answered') {
       loadOrders();
       return;
     }

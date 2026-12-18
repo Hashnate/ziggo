@@ -10,6 +10,7 @@ import '../../../core/widgets/motion.dart';
 import '../../auth/auth_provider.dart';
 import '../../common/screens/merchant_pending_screen.dart';
 import '../../common/widgets/incoming_order_sheet.dart';
+import '../../common/widgets/merchant_alert_health_banner.dart';
 import '../../market_vendor/market_vendor_provider.dart';
 import '../../market_vendor/screens/market_vendor_home_screen.dart';
 import 'restaurant_ads_screen.dart';
@@ -345,6 +346,7 @@ class _RestaurantHomeScreenState extends State<RestaurantHomeScreen>
               ),
             ),
             const _ToggleStatusCard(),
+            const MerchantAlertHealthBanner(),
             if (!r.isApproved) const _PendingApprovalBanner(),
             if (r.isApproved) const _TodayStatsCard(),
             Container(

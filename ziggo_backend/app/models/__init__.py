@@ -1,6 +1,7 @@
 from .user import (
     User,
     UserRole,
+    UserPushToken,
     Customer,
     Driver,
     DriverStatus,
@@ -71,6 +72,7 @@ from .job import JobOpening, JobApplication
 __all__ = [
     "User",
     "UserRole",
+    "UserPushToken",
     "Customer",
     "CustomerCard",
     "Driver",

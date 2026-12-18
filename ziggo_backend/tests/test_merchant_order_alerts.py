@@ -178,6 +178,88 @@ async def test_new_order_rings_the_merchant_bell(fake_messaging, event):
     assert msg.apns.headers["apns-collapse-id"] == "merchant_food_7"
 
 
+async def test_android_v11_plus_merchant_order_is_data_only_for_doze(fake_messaging):
+    ok, err = await fcm_service._send_to_token(
+        "tok", "New food order", "3 items",
+        {"event": "new_food_order", "food_order_id": 7, "order_ref": "FO1"},
+        app_platform="android",
+        app_version="1.1.11",
+    )
+    assert (ok, err) == (True, None)
+    msg = fake_messaging.sent[0]
+    assert msg.notification is None
+    assert msg.android.priority == "high"
+    assert msg.android.notification is None
+    assert msg.data["event"] == "new_food_order"
+    assert msg.data["title"] == "New food order"
+    assert msg.apns.payload.aps.sound == "order_alert.caf"
+
+
+async def test_reminder_with_minutes_waiting_uses_distinct_collapse_id(fake_messaging):
+    await fcm_service._send_to_token(
+        "tok", "Order waiting for you", "FO1 is waiting",
+        {"event": "merchant_order_reminder", "food_order_id": 7, "minutes_waiting": 2},
+        app_platform="ios",
+        app_version="1.1.11",
+    )
+    msg = fake_messaging.sent[0]
+    assert msg.apns.headers["apns-collapse-id"] == "merchant_food_7_r2"
+    assert msg.android.notification.tag == "merchant_food_7_r2"
+
+
+async def test_merchant_order_answered_is_silent_data_only(fake_messaging):
+    assert fcm_service._format("merchant_order_answered", {"food_order_id": 7}) == ("", "")
+    ok, err = await fcm_service._send_to_token(
+        "tok", "", "", {"event": "merchant_order_answered", "food_order_id": 7, "status": "confirmed"},
+    )
+    assert (ok, err) == (True, None)
+    msg = fake_messaging.sent[0]
+    assert msg.notification is None
+    assert msg.android.priority == "high"
+    assert msg.apns.headers["apns-push-type"] == "background"
+
+
+async def test_send_to_user_fans_out_to_multiple_devices_and_prunes_dead_only(world, monkeypatch):
+    from app.models import UserPushToken
+
+    if fcm_service.messaging is None:
+        pytest.skip("firebase-admin not installed")
+
+    db, owner = world["db"], world["rest_owner"]
+    owner.notification_token = "tok-dead"
+    owner.app_platform = "android"
+    owner.app_version = "1.1.10"
+    db.add_all([
+        UserPushToken(user_id=owner.id, token="tok-dead", platform="android", app_version="1.1.10"),
+        UserPushToken(user_id=owner.id, token="tok-android-11", platform="android", app_version="1.1.11"),
+        UserPushToken(user_id=owner.id, token="tok-ios-11", platform="ios", app_version="1.1.11"),
+    ])
+    await db.commit()
+
+    delivered = []
+
+    class _FakeMultiMessaging(_FakeMessaging):
+        def send(self, msg):
+            if msg.token == "tok-dead":
+                raise RuntimeError("Requested entity was not found (UNREGISTERED)")
+            delivered.append((msg.token, msg.notification is None))
+
+    monkeypatch.setattr(fcm_service, "messaging", _FakeMultiMessaging())
+    monkeypatch.setattr(fcm_service, "_initialized", True)
+
+    ok = await fcm_service.send_to_user(
+        db, owner.id, "New food order", "1 item",
+        {"event": "new_food_order", "food_order_id": 42, "order_ref": "FO42"},
+    )
+    assert ok is True
+    assert delivered == [("tok-android-11", True), ("tok-ios-11", False)]
+
+    await db.refresh(owner)
+    assert owner.notification_token in ("tok-android-11", "tok-ios-11")
+    rem = (await db.execute(select(UserPushToken.token).where(UserPushToken.user_id == owner.id))).scalars().all()
+    assert set(rem) == {"tok-android-11", "tok-ios-11"}
+
+
 async def test_owner_updates_are_quiet_and_replace_the_order_alert(fake_messaging):
     await fcm_service._send_to_token(
         "tok", "Order cancelled", "MK1 was cancelled",

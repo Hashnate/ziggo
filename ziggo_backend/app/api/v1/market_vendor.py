@@ -766,6 +766,9 @@ async def accept_order(
     await db.commit()
     await db.refresh(o)
 
+    from ...services import fcm_service
+    fcm_service.fire_and_forget(user.id, "merchant_order_answered", {"market_order_id": o.id, "status": o.status.value})
+
     cq = await db.execute(select(Customer).where(Customer.id == o.customer_id))
     c = cq.scalars().first()
     if c:
@@ -810,6 +813,9 @@ async def reject_order(
     )
     await db.commit()
     await db.refresh(o)
+
+    from ...services import fcm_service
+    fcm_service.fire_and_forget(user.id, "merchant_order_answered", {"market_order_id": o.id, "status": o.status.value})
 
     cq = await db.execute(select(Customer).where(Customer.id == o.customer_id))
     c = cq.scalars().first()

@@ -18,12 +18,12 @@ import asyncio
 import os
 from typing import Iterable, Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..database import AsyncSessionLocal
-from ..models import User
+from ..models import User, UserPushToken
 
 
 # Heavy import — keep behind a guard so the rest of the app boots without it.
@@ -107,7 +107,30 @@ _SILENT_DATA_EVENTS = {
     "ride_taken",
     "order_taken",
     "market_order_taken",
+    "merchant_order_answered",
 }
+
+# Android builds at or above this version wake firebaseMessagingBackgroundHandler
+# for merchant alerts and render the alarm locally, so they receive data-only
+# high-priority FCM payloads to pierce Doze mode reliably.
+_MERCHANT_DATA_ONLY_MIN_VERSION = (1, 1, 11)
+
+
+def _version_gte(raw: Optional[str], minimum: tuple[int, ...]) -> bool:
+    """Compare a semver-like app version string against a minimum tuple."""
+    if not raw:
+        return False
+    clean = raw.strip().lstrip("vV").split("+", 1)[0]
+    parts: list[int] = []
+    for seg in clean.split("."):
+        if not seg.isdigit():
+            return False
+        parts.append(int(seg))
+    if not parts:
+        return False
+    while len(parts) < len(minimum):
+        parts.append(0)
+    return tuple(parts[: len(minimum)]) >= minimum
 
 # A restaurant or market stall's new and still-unanswered orders ring with the
 # merchant order bell on their own channel, never the driver's ride alarm. The
@@ -142,6 +165,9 @@ async def _send_to_token(
     title: str,
     body: str,
     data: Optional[dict] = None,
+    *,
+    app_platform: Optional[str] = None,
+    app_version: Optional[str] = None,
 ) -> tuple[bool, Optional[str]]:
     """Returns (ok, error_string). firebase-admin is sync — run in a thread.
 
@@ -199,12 +225,18 @@ async def _send_to_token(
         and not is_silent_control
         else None
     )
+    merchant_android_bg = (
+        (app_platform or "").lower() == "android"
+        and _version_gte(app_version, _MERCHANT_DATA_ONLY_MIN_VERSION)
+        and (merchant_alarm or (for_merchant and event in ORDER_UPDATE_EVENTS))
+    )
 
-    if event == "new_ride_request" or is_silent_control:
+    if event == "new_ride_request" or is_silent_control or merchant_android_bg:
         # Android: High-priority DATA-ONLY payload so that Android's FCM client
-        # immediately wakes up firebaseMessagingBackgroundHandler.
-        # For new_ride_request: displays incoming alarm overlay.
-        # For ride_taken: silently cancels any ongoing alarm and notification on other drivers.
+        # immediately wakes up firebaseMessagingBackgroundHandler (even in Doze).
+        # For new_ride_request: displays incoming ride alarm overlay.
+        # For merchant_android_bg (Android >= 1.1.11): rings order bell / clears it.
+        # For silent control events: stops ringing alarms without showing a banner.
         apns_headers = (
             {"apns-push-type": "background", "apns-priority": "5"}
             if is_silent_control
@@ -212,6 +244,7 @@ async def _send_to_token(
         )
         if offer_collapse_id:
             apns_headers["apns-collapse-id"] = offer_collapse_id
+        show_ios_alert = event == "new_ride_request" or merchant_android_bg
         msg = messaging.Message(
             token=token,
             data=payload_data,
@@ -222,9 +255,9 @@ async def _send_to_token(
                 headers=apns_headers,
                 payload=messaging.APNSPayload(
                     aps=messaging.Aps(
-                        sound=ios_sound if event == "new_ride_request" else None,
+                        sound=ios_sound if show_ios_alert else None,
                         content_available=True,
-                        alert=messaging.ApsAlert(title=title, body=body) if event == "new_ride_request" else None,
+                        alert=messaging.ApsAlert(title=title, body=body) if show_ios_alert else None,
                     ),
                 ),
             ),
@@ -235,6 +268,10 @@ async def _send_to_token(
             apns_headers["apns-collapse-id"] = offer_collapse_id
         if for_merchant:
             tag = merchant_tag(payload_data)
+            if tag and event == "merchant_order_reminder" and payload_data.get("minutes_waiting"):
+                # Give each minute reminder its own tag/collapse-id so iOS and
+                # legacy Android actually ring again instead of silently replacing.
+                tag = f"{tag}_r{payload_data['minutes_waiting']}"
         elif event in ORDER_UPDATE_EVENTS:
             tag = customer_order_tag(payload_data)
         else:
@@ -302,24 +339,53 @@ async def send_to_user(
     if user is None:
         print(f"[fcm] skip user_id={user_id}: user not found")
         return False
-    token = (user.notification_token or "").strip()
-    if not token:
+
+    targets: dict[str, tuple[Optional[str], Optional[str]]] = {}
+    legacy_token = (user.notification_token or "").strip()
+    if legacy_token:
+        targets[legacy_token] = (user.app_platform, user.app_version)
+
+    tok_q = await db.execute(select(UserPushToken).where(UserPushToken.user_id == user_id))
+    for row in tok_q.scalars().all():
+        t = (row.token or "").strip()
+        if t:
+            targets[t] = (row.platform or user.app_platform, row.app_version or user.app_version)
+
+    if not targets:
         print(f"[fcm] skip user_id={user_id} ({user.phone_number}): NO TOKEN registered — driver must log into the FCM-enabled app build")
         return False
-    ok, err = await _send_to_token(token, title, body, data)
-    if ok:
-        print(f"[fcm] ok user_id={user_id} ({user.phone_number}) title={title!r}")
-        return True
-    # not ok
-    if err and any(c in err.lower() for c in _DEAD_TOKEN_CODES):
-        await db.execute(
-            update(User).where(User.id == user_id).values(notification_token=None)
+
+    any_ok = False
+    dead_tokens: list[str] = []
+    for tok, (plat, ver) in targets.items():
+        ok, err = await _send_to_token(
+            tok, title, body, data, app_platform=plat, app_version=ver,
         )
+        if ok:
+            any_ok = True
+        elif err and any(c in err.lower() for c in _DEAD_TOKEN_CODES):
+            dead_tokens.append(tok)
+            print(f"[fcm] cleared DEAD token user_id={user_id} ({user.phone_number}): {err}")
+        else:
+            print(f"[fcm] FAIL user_id={user_id} ({user.phone_number}): {err}")
+
+    if dead_tokens:
+        await db.execute(
+            delete(UserPushToken).where(
+                UserPushToken.user_id == user_id,
+                UserPushToken.token.in_(dead_tokens),
+            )
+        )
+        if legacy_token in dead_tokens:
+            surviving = next((t for t in targets if t not in dead_tokens), None)
+            await db.execute(
+                update(User).where(User.id == user_id).values(notification_token=surviving)
+            )
         await db.commit()
-        print(f"[fcm] cleared DEAD token user_id={user_id} ({user.phone_number}): {err}")
-    else:
-        print(f"[fcm] FAIL user_id={user_id} ({user.phone_number}): {err}")
-    return False
+
+    if any_ok:
+        print(f"[fcm] ok user_id={user_id} ({user.phone_number}) title={title!r}")
+    return any_ok
 
 
 async def send_to_users(
@@ -346,7 +412,7 @@ async def send_to_users(
     if not user_id_list:
         return 0
 
-    # 2. Fetch all valid tokens for the target users in one query
+    # 2. Fetch all valid tokens for the target users (both legacy column and per-device table)
     stmt = select(User.notification_token).where(
         User.id.in_(user_id_list),
         User.notification_token.isnot(None),
@@ -354,6 +420,10 @@ async def send_to_users(
     )
     res = await db.execute(stmt)
     valid_tokens = [tok.strip() for tok in res.scalars().all() if (tok or "").strip()]
+    pt_res = await db.execute(
+        select(UserPushToken.token).where(UserPushToken.user_id.in_(user_id_list))
+    )
+    valid_tokens.extend(tok.strip() for tok in pt_res.scalars().all() if (tok or "").strip())
 
     if not valid_tokens:
         print(f"[fcm] bulk send: 0 registered tokens found for {len(user_id_list)} users")
@@ -418,6 +488,9 @@ async def send_to_users(
 
     if dead_tokens:
         try:
+            await db.execute(
+                delete(UserPushToken).where(UserPushToken.token.in_(dead_tokens))
+            )
             await db.execute(
                 update(User)
                 .where(User.notification_token.in_(dead_tokens))

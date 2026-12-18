@@ -72,6 +72,7 @@ class RestaurantProvider extends ChangeNotifier {
       final event = data['event'];
       if (event == 'new_food_order' ||
           event == 'merchant_order_reminder' ||
+          event == 'merchant_order_answered' ||
           event == 'order_update') {
         _onWsEvent({'event': event, 'data': data});
       }
@@ -97,7 +98,7 @@ class RestaurantProvider extends ChangeNotifier {
       loadTodayStats();
       return;
     }
-    if (event == 'merchant_order_reminder') {
+    if (event == 'merchant_order_reminder' || event == 'merchant_order_answered') {
       loadOrders();
       return;
     }

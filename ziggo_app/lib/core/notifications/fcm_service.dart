@@ -84,6 +84,7 @@ const Set<String> merchantOrderEvents = {
 // to stop the sound. A fixed id also means a new request replaces the old one
 // rather than stacking.
 const int _rideAlertNotificationId = 7001;
+const int _merchantOrderNotificationBaseId = 80000;
 
 const String _generalAlertChannelId = 'ziggo_general_alerts_v2';
 const String _generalAlertChannelName = 'General updates';
@@ -105,11 +106,12 @@ Future<void> _bgLog(String message) async {
 
 const String _rideActionAccept = 'accept_ride';
 const String _rideActionDecline = 'decline_ride';
+const String _merchantActionView = 'view_merchant_order';
 const String _bgAlarmStopPortName = 'ziggo_bg_alarm_stop_port';
+const String _bgMerchantStopPortName = 'ziggo_bg_merchant_stop_port';
 const String _mainAlarmStopPortName = 'ziggo_main_alarm_stop_port';
 
 bool _isMainFcmIsolate = false;
-ReceivePort? _bgStopReceivePort;
 
 void _notifyIsolatePort(String portName, [dynamic message = 'stop']) {
   try {
@@ -124,6 +126,13 @@ String? _extractAnyRequestId(Map<String, dynamic> data) {
     if (v != null && v.isNotEmpty && v != '0' && v != 'null') return v;
   }
   return null;
+}
+
+int _merchantNotificationId(Map<String, dynamic> data) {
+  final raw = data['food_order_id'] ?? data['market_order_id'];
+  final parsed = int.tryParse(raw?.toString() ?? '');
+  if (parsed == null || parsed <= 0) return _merchantOrderNotificationBaseId;
+  return _merchantOrderNotificationBaseId + (parsed % 10000);
 }
 
 @pragma('vm:entry-point')
@@ -204,8 +213,94 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   } catch (_) {}
 
   final data = message.data;
-  final event = data['event'];
+  final event = data['event']?.toString();
   unawaited(_bgLog('[fcm-bg] handler invoked event=$event booking_id=${data['booking_id']} platform=${Platform.operatingSystem}'));
+
+  final dataMap = Map<String, dynamic>.from(data);
+
+  // Merchant answered / auto-cancelled / status update: stop the ringing order
+  // bell and clear its tray notification, then show a quiet update if needed.
+  final isMerchantAnswered = event == 'merchant_order_answered';
+  final isMerchantUpdate = dataMap['audience']?.toString() == 'merchant' &&
+      (event == 'order_update' || event == 'market_order_update');
+  if (isMerchantAnswered || isMerchantUpdate) {
+    try {
+      await _bgMerchantAudio.stop();
+    } catch (_) {}
+    _notifyIsolatePort(_bgMerchantStopPortName, 'stop');
+    if (Platform.isAndroid) {
+      try {
+        final local = FlutterLocalNotificationsPlugin();
+        const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
+        await local.initialize(const InitializationSettings(android: androidInit));
+        await local.cancel(_merchantNotificationId(dataMap));
+
+        final title = dataMap['title']?.toString();
+        final body = dataMap['body']?.toString();
+        if (!isMerchantAnswered && title != null && title.isNotEmpty) {
+          final androidPlugin = local.resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+          if (androidPlugin != null) {
+            await createGeneralAlertChannel(androidPlugin);
+          }
+          final orderId = dataMap['food_order_id'] ?? dataMap['market_order_id'];
+          final kind = dataMap['food_order_id'] != null ? 'food' : 'market';
+          final tag = orderId != null ? 'merchant_${kind}_$orderId' : null;
+          await local.show(
+            tag != null ? 0 : message.messageId.hashCode,
+            title,
+            body,
+            NotificationDetails(
+              android: AndroidNotificationDetails(
+                _generalAlertChannelId,
+                _generalAlertChannelName,
+                channelDescription: _generalAlertChannelDesc,
+                playSound: true,
+                enableVibration: true,
+                tag: tag,
+              ),
+            ),
+            payload: jsonEncode(dataMap),
+          );
+        }
+      } catch (_) {}
+    }
+    return;
+  }
+
+  // New / reminded restaurant or market order: Android >= 1.1.11 receives this as
+  // data-only so Doze mode still wakes the app and rings the order bell loudly.
+  if (event != null && merchantOrderEvents.contains(event)) {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    final isMarket = event == 'new_market_order' || dataMap['market_order_id'] != null;
+    final defaultTitle = event == 'merchant_order_reminder'
+        ? 'Order waiting for you'
+        : (isMarket ? 'New market order' : 'New food order');
+    final title = (dataMap['title']?.toString().isNotEmpty == true)
+        ? dataMap['title'].toString()
+        : defaultTitle;
+    final body = (dataMap['body']?.toString().isNotEmpty == true)
+        ? dataMap['body'].toString()
+        : 'Tap to accept or reject.';
+
+    try {
+      final local = FlutterLocalNotificationsPlugin();
+      const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
+      await local.initialize(const InitializationSettings(android: androidInit));
+      final androidPlugin = local.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin != null) {
+        await createMerchantOrderChannel(androidPlugin);
+      }
+      await showMerchantOrderAlarm(local, title, body, dataMap);
+      unawaited(_bgLog('[fcm-bg] merchant alarm shown event=$event order_id=${dataMap['food_order_id'] ?? dataMap['market_order_id']}'));
+    } catch (e) {
+      unawaited(_bgLog('[fcm-bg] merchant alarm FAILED event=$event: $e'));
+    }
+    return;
+  }
 
   final status = (data['status'] ?? '').toString().toLowerCase();
   final isCancel = event == 'booking_cancelled' ||
@@ -457,68 +552,213 @@ Future<void> createRideAlarmChannel(
   } catch (_) {}
 }
 
-final AudioPlayer _bgAlarmAudioPlayer = AudioPlayer();
-Timer? _bgAlarmStopTimer;
-
-Future<void> _playAlarmAudio([int timeoutSeconds = 30]) async {
-  _bgAlarmStopTimer?.cancel();
-  if (!_isMainFcmIsolate) {
+Future<void> createMerchantOrderChannel(
+  AndroidFlutterLocalNotificationsPlugin plugin,
+) async {
+  final custom = AndroidNotificationChannel(
+    _merchantOrderChannelId,
+    _merchantOrderChannelName,
+    description: _merchantOrderChannelDesc,
+    importance: Importance.max,
+    playSound: true,
+    sound: const RawResourceAndroidNotificationSound('order_alert'),
+    audioAttributesUsage: AudioAttributesUsage.alarm,
+    enableVibration: true,
+    vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
+  );
+  final fallback = AndroidNotificationChannel(
+    _merchantOrderChannelId,
+    _merchantOrderChannelName,
+    description: _merchantOrderChannelDesc,
+    importance: Importance.max,
+    playSound: true,
+    audioAttributesUsage: AudioAttributesUsage.alarm,
+    enableVibration: true,
+    vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
+  );
+  try {
+    await plugin.createNotificationChannel(custom);
+  } catch (_) {
     try {
-      _bgStopReceivePort?.close();
-      final rp = ReceivePort();
-      _bgStopReceivePort = rp;
-      IsolateNameServer.removePortNameMapping(_bgAlarmStopPortName);
-      IsolateNameServer.registerPortWithName(rp.sendPort, _bgAlarmStopPortName);
-      rp.listen((_) {
-        unawaited(_stopAlarmAudio());
-      });
+      await plugin.createNotificationChannel(fallback);
     } catch (_) {}
   }
-  try {
-    await _bgAlarmAudioPlayer.setAudioContext(
-      AudioContext(
-        android: const AudioContextAndroid(
-          isSpeakerphoneOn: true,
-          stayAwake: true,
-          contentType: AndroidContentType.music,
-          usageType: AndroidUsageType.alarm,
-          audioMode: AndroidAudioMode.normal,
-        ),
-        iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.playback,
-          options: const {
-            AVAudioSessionOptions.defaultToSpeaker,
-          },
-        ),
-      ),
-    );
-    await _bgAlarmAudioPlayer.setVolume(1.0);
-    await _bgAlarmAudioPlayer.setReleaseMode(ReleaseMode.loop);
-    await _bgAlarmAudioPlayer.play(AssetSource('sounds/ride_alert.mp3'));
-  } catch (_) {}
-
-  // Hard auto-stop timer: shuts off looping siren and cancels notification
-  // if the driver ignores or doesn't interact with it.
-  _bgAlarmStopTimer = Timer(Duration(seconds: timeoutSeconds), () async {
-    await _stopAlarmAudio();
-    try {
-      await FloatingOverlayService.hideRideRequestOverlayCrossIsolate();
-    } catch (_) {}
-    try {
-      final local = FlutterLocalNotificationsPlugin();
-      const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
-      await local.initialize(const InitializationSettings(android: androidInit));
-      await local.cancel(_rideAlertNotificationId);
-    } catch (_) {}
-  });
 }
 
-Future<void> _stopAlarmAudio() async {
-  _bgAlarmStopTimer?.cancel();
-  _bgAlarmStopTimer = null;
+Future<void> createGeneralAlertChannel(
+  AndroidFlutterLocalNotificationsPlugin plugin,
+) async {
   try {
-    await _bgAlarmAudioPlayer.stop();
+    await plugin.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _generalAlertChannelId,
+        _generalAlertChannelName,
+        description: _generalAlertChannelDesc,
+        importance: Importance.defaultImportance,
+        playSound: true,
+        enableVibration: true,
+      ),
+    );
   } catch (_) {}
+}
+
+class _BgAlarmAudio {
+  _BgAlarmAudio({required this.portName, required this.assetPath});
+
+  final String portName;
+  final String assetPath;
+  final AudioPlayer player = AudioPlayer();
+  Timer? stopTimer;
+  ReceivePort? receivePort;
+
+  Future<void> play({
+    required int timeoutSeconds,
+    Future<void> Function()? onTimeout,
+  }) async {
+    stopTimer?.cancel();
+    if (!_isMainFcmIsolate) {
+      try {
+        receivePort?.close();
+        final rp = ReceivePort();
+        receivePort = rp;
+        IsolateNameServer.removePortNameMapping(portName);
+        IsolateNameServer.registerPortWithName(rp.sendPort, portName);
+        rp.listen((_) {
+          unawaited(stop());
+        });
+      } catch (_) {}
+    }
+    try {
+      await player.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: true,
+            stayAwake: true,
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.alarm,
+            audioMode: AndroidAudioMode.normal,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.playback,
+            options: const {
+              AVAudioSessionOptions.defaultToSpeaker,
+            },
+          ),
+        ),
+      );
+      await player.setVolume(1.0);
+      await player.setReleaseMode(ReleaseMode.loop);
+      await player.play(AssetSource(assetPath));
+    } catch (_) {}
+
+    stopTimer = Timer(Duration(seconds: timeoutSeconds), () async {
+      await stop();
+      if (onTimeout != null) {
+        try {
+          await onTimeout();
+        } catch (_) {}
+      }
+    });
+  }
+
+  Future<void> stop() async {
+    stopTimer?.cancel();
+    stopTimer = null;
+    try {
+      await player.stop();
+    } catch (_) {}
+  }
+}
+
+final _BgAlarmAudio _bgRideAudio = _BgAlarmAudio(
+  portName: _bgAlarmStopPortName,
+  assetPath: 'sounds/ride_alert.mp3',
+);
+
+final _BgAlarmAudio _bgMerchantAudio = _BgAlarmAudio(
+  portName: _bgMerchantStopPortName,
+  assetPath: 'sounds/order_alert.mp3',
+);
+
+Future<void> _playAlarmAudio([int timeoutSeconds = 30]) async {
+  // Hard auto-stop timer: shuts off looping siren and cancels notification
+  // if the driver ignores or doesn't interact with it.
+  await _bgRideAudio.play(
+    timeoutSeconds: timeoutSeconds,
+    onTimeout: () async {
+      try {
+        await FloatingOverlayService.hideRideRequestOverlayCrossIsolate();
+      } catch (_) {}
+      try {
+        final local = FlutterLocalNotificationsPlugin();
+        const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
+        await local.initialize(const InitializationSettings(android: androidInit));
+        await local.cancel(_rideAlertNotificationId);
+      } catch (_) {}
+    },
+  );
+}
+
+Future<void> _stopAlarmAudio() => _bgRideAudio.stop();
+
+/// Show a high-priority Android merchant order alarm from the background isolate
+/// so Doze mode and other foreground apps do not silence incoming orders.
+Future<void> showMerchantOrderAlarm(
+  FlutterLocalNotificationsPlugin plugin,
+  String title,
+  String body,
+  Map<String, dynamic> data,
+) async {
+  unawaited(_bgMerchantAudio.play(timeoutSeconds: 20));
+  final notifId = _merchantNotificationId(data);
+  final vibrationPattern = Int64List.fromList([0, 800, 400, 800, 400, 800]);
+  const actions = <AndroidNotificationAction>[
+    AndroidNotificationAction(
+      _merchantActionView,
+      'VIEW ORDER',
+      showsUserInterface: true,
+      cancelNotification: true,
+    ),
+  ];
+
+  Future<void> showWithSound(bool useCustomSound) {
+    return plugin.show(
+      notifId,
+      title,
+      body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _merchantOrderChannelId,
+          _merchantOrderChannelName,
+          channelDescription: _merchantOrderChannelDesc,
+          importance: Importance.max,
+          priority: Priority.max,
+          playSound: true,
+          sound: useCustomSound
+              ? const RawResourceAndroidNotificationSound('order_alert')
+              : null,
+          audioAttributesUsage: AudioAttributesUsage.alarm,
+          category: AndroidNotificationCategory.alarm,
+          fullScreenIntent: true,
+          enableVibration: true,
+          vibrationPattern: vibrationPattern,
+          autoCancel: true,
+          timeoutAfter: 55000,
+          visibility: NotificationVisibility.public,
+          actions: actions,
+        ),
+      ),
+      payload: jsonEncode(data),
+    );
+  }
+
+  try {
+    await showWithSound(true);
+  } catch (_) {
+    try {
+      await showWithSound(false);
+    } catch (_) {}
+  }
 }
 
 /// The Android ride alarm. Shared by the FCM background isolate (app killed or
@@ -533,9 +773,7 @@ Future<void> showRideAlarm(
   bool playAudio = true,
   bool suppressHeadsUp = false,
 }) async {
-  final rawTimeout = (data['expires_in_seconds'] as num?)?.toInt() ??
-      int.tryParse(data['expires_in_seconds']?.toString() ?? '') ??
-      30;
+  final rawTimeout = int.tryParse(data['expires_in_seconds']?.toString() ?? '') ?? 30;
   final int timeoutSeconds = rawTimeout.clamp(5, 120);
   if (playAudio) {
     unawaited(_playAlarmAudio(timeoutSeconds));
@@ -728,29 +966,8 @@ class FcmService {
               enableVibration: true,
             ),
           );
-          await androidPlugin.createNotificationChannel(
-            AndroidNotificationChannel(
-              _merchantOrderChannelId,
-              _merchantOrderChannelName,
-              description: _merchantOrderChannelDesc,
-              importance: Importance.max,
-              playSound: true,
-              sound: const RawResourceAndroidNotificationSound('order_alert'),
-              audioAttributesUsage: AudioAttributesUsage.alarm,
-              enableVibration: true,
-              vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
-            ),
-          );
-          await androidPlugin.createNotificationChannel(
-            const AndroidNotificationChannel(
-              _generalAlertChannelId,
-              _generalAlertChannelName,
-              description: _generalAlertChannelDesc,
-              importance: Importance.defaultImportance,
-              playSound: true,
-              enableVibration: true,
-            ),
-          );
+          await createMerchantOrderChannel(androidPlugin);
+          await createGeneralAlertChannel(androidPlugin);
         }
       }
 
@@ -919,6 +1136,7 @@ class FcmService {
 
   void _handleLocalNotificationResponse(NotificationResponse response) {
     unawaited(cancelRideAlert());
+    unawaited(clearMerchantOrderNotifications());
     final payload = response.payload;
     Map<String, dynamic>? decoded;
     if (payload != null && payload.isNotEmpty) {
@@ -953,6 +1171,7 @@ class FcmService {
   }
 
   void _handleNotificationClick(RemoteMessage message) {
+    unawaited(clearMerchantOrderNotifications());
     unawaited(_logToServer('[fcm] notification tapped event=${message.data['event']} booking_id=${message.data['booking_id']}'));
     _pendingClick = message;
     _pendingDataClick = message.data;
@@ -1081,13 +1300,17 @@ class FcmService {
   /// addressed to the previous user. Called from AuthProvider.logout()
   /// BEFORE the JWT is wiped so the auth header is still attached.
   Future<void> clearOnBackend() async {
+    final prevToken = _lastUploadedToken ?? _cachedToken;
     _cachedToken = null; // Also clear local cache so next login retrieves a fresh one!
     _lastUploadedToken = null;
     if (!_firebaseAvailable) return;
     try {
       await ApiClient.instance.dio.put(
         '/auth/fcm-token',
-        data: {'token': null},
+        data: {
+          'token': null,
+          if (prevToken != null && prevToken.isNotEmpty) 'old_token': prevToken,
+        },
       );
     } catch (_) {
       // Best-effort — losing the unregister is not fatal.
@@ -1097,9 +1320,15 @@ class FcmService {
   Future<bool> _sendToBackend(String token) async {
     try {
       unawaited(_logToServer('[fcm] PUT fcm-token payload sending...'));
+      final prevToken = _lastUploadedToken;
       final resp = await ApiClient.instance.dio.put(
         '/auth/fcm-token',
-        data: {'token': token},
+        data: {
+          'token': token,
+          if (prevToken != null && prevToken.isNotEmpty && prevToken != token)
+            'old_token': prevToken,
+          'platform': Platform.isIOS ? 'ios' : (Platform.isAndroid ? 'android' : 'web'),
+        },
       );
       final ok = resp.data is Map && resp.data['ok'] == true;
       unawaited(_logToServer('[fcm] PUT fcm-token resp status: ${resp.statusCode}, ok: $ok'));
@@ -1135,8 +1364,15 @@ class FcmService {
     // ring the order bell and pop the order up. On iOS the system has already
     // played the tone for this push, so the in-app bell waits for it.
     if (merchantOrderEvents.contains(event)) {
+      unawaited(clearMerchantOrderNotifications());
       _foregroundEventsController.add(Map<String, dynamic>.from(message.data));
       if (Platform.isIOS) MerchantOrderAlert.instance.yieldToSystemSound();
+      return;
+    }
+
+    if (event == 'merchant_order_answered') {
+      unawaited(clearMerchantOrderNotifications());
+      _foregroundEventsController.add(Map<String, dynamic>.from(message.data));
       return;
     }
 
@@ -1332,12 +1568,19 @@ class FcmService {
   /// sound) once the merchant is looking at the app or has answered them.
   /// Android only: iOS plays the tone once and leaves no way to stop it.
   Future<void> clearMerchantOrderNotifications() async {
+    try {
+      await _bgMerchantAudio.stop();
+    } catch (_) {}
+    _notifyIsolatePort(_bgMerchantStopPortName, 'stop');
     if (!Platform.isAndroid || !_firebaseAvailable) return;
     try {
       final active = await _local.getActiveNotifications();
       for (final n in active) {
-        if (n.channelId != _merchantOrderChannelId) continue;
-        await _local.cancel(n.id ?? 0, tag: n.tag);
+        final id = n.id ?? 0;
+        final isMerchantId = id >= _merchantOrderNotificationBaseId &&
+            id < _merchantOrderNotificationBaseId + 10000;
+        if (n.channelId != _merchantOrderChannelId && !isMerchantId) continue;
+        await _local.cancel(id, tag: n.tag);
       }
     } catch (_) {}
   }

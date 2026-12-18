@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import selectinload
 
 from ...config import settings
@@ -292,25 +292,73 @@ async def switch_role(
 
 @router.put("/fcm-token")
 async def update_fcm_token(
+    request: Request,
     payload: dict = Body(...),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Save the device's FCM token on the user row.
+    """Save the device's FCM token on the user row and per-device token table.
 
     The Flutter app calls this after `FirebaseMessaging.getToken()` succeeds
     AND any time the token rotates. An empty/null token clears it (useful on
     logout so the device stops receiving pushes for a different user).
-    Body: {"token": "<fcm-registration-token>" | null}
+    Body: {"token": "<fcm-registration-token>" | null, "old_token"?: "...", "platform"?: "..."}
     """
+    from ...models import UserPushToken
+
     token = (payload.get("token") or "").strip() or None
+    old_token = (payload.get("old_token") or "").strip() or None
+    platform = (payload.get("platform") or request.headers.get("x-app-platform") or user.app_platform or "").strip().lower()[:10] or None
+    app_version = (payload.get("app_version") or request.headers.get("x-app-version") or user.app_version or "").strip()[:20] or None
+
     if token:
         await db.execute(
             update(User)
             .where(User.notification_token == token, User.id != user.id)
             .values(notification_token=None)
         )
-    user.notification_token = token
+        user.notification_token = token
+        if old_token and old_token != token:
+            await db.execute(
+                delete(UserPushToken).where(
+                    UserPushToken.user_id == user.id,
+                    UserPushToken.token == old_token,
+                )
+            )
+        existing_q = await db.execute(
+            select(UserPushToken).where(UserPushToken.token == token)
+        )
+        existing = existing_q.scalars().first()
+        if existing:
+            existing.user_id = user.id
+            existing.platform = platform or existing.platform
+            existing.app_version = app_version or existing.app_version
+        else:
+            db.add(UserPushToken(
+                user_id=user.id,
+                token=token,
+                platform=platform,
+                app_version=app_version,
+            ))
+    else:
+        if old_token:
+            await db.execute(
+                delete(UserPushToken).where(
+                    UserPushToken.user_id == user.id,
+                    UserPushToken.token == old_token,
+                )
+            )
+            if user.notification_token == old_token:
+                rem_q = await db.execute(
+                    select(UserPushToken.token).where(UserPushToken.user_id == user.id).limit(1)
+                )
+                user.notification_token = rem_q.scalars().first()
+        else:
+            await db.execute(
+                delete(UserPushToken).where(UserPushToken.user_id == user.id)
+            )
+            user.notification_token = None
+
     if not token:
         dq = await db.execute(select(Driver).where(Driver.user_id == user.id))
         drv = dq.scalars().first()

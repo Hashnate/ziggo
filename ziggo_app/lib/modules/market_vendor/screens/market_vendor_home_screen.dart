@@ -10,6 +10,7 @@ import '../../../core/widgets/motion.dart';
 import '../../auth/auth_provider.dart';
 import '../../common/screens/merchant_pending_screen.dart';
 import '../../common/widgets/incoming_order_sheet.dart';
+import '../../common/widgets/merchant_alert_health_banner.dart';
 import '../../restaurant/widgets/image_picker_tile.dart';
 import '../market_vendor_provider.dart';
 import 'market_vendor_earnings_screen.dart';
@@ -331,6 +332,7 @@ class _MarketVendorHomeScreenState extends State<MarketVendorHomeScreen>
               ),
             ),
             const _ToggleStatusCard(),
+            const MerchantAlertHealthBanner(),
             if (r.isApproved) const _TodayStatsCard(),
             Container(
               margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),

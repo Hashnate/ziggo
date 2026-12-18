@@ -256,3 +256,15 @@ class ReferralBonus(Base):
 
     referrer = relationship("User", foreign_keys=[referrer_user_id], backref="referrals_sent")
     referred = relationship("User", foreign_keys=[referred_user_id], backref="referrals_received")
+
+
+class UserPushToken(Base):
+    """Per-device FCM registration tokens so one account can alert multiple devices."""
+    __tablename__ = "user_push_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(255), nullable=False, unique=True, index=True)
+    platform = Column(String(10), nullable=True)
+    app_version = Column(String(20), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
