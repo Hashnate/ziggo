@@ -309,6 +309,8 @@ async def test_feed_stages_attention_and_totals(world):
 
 async def test_order_detail_feed(world):
     w = world
+    # The rider offered the order is logged first; the page still lists A-Z.
+    w.near_u.full_name = "zara Near"
     o = await _order(w, REFS[0], restaurant=w.ownerless)
     await food_api._broadcast_to_riders(w.db, o, w.ownerless, w.cust_user, 1, Decimal("150"), trigger="new_order")
     await w.db.commit()
@@ -324,6 +326,8 @@ async def test_order_detail_feed(world):
     assert not steps["picked_up"]["done"] and not steps["delivered"]["done"]
     (rnd,) = j["dispatch"]
     assert rnd["trigger"].startswith("Sent at once")
+    names = [d["name"] for d in rnd["drivers"]]
+    assert len(names) > 1 and names == sorted(names, key=str.casefold) and names[-1] == "zara Near"
     near = next(d for d in rnd["drivers"] if d["driver_id"] == w.near.id)
     assert near["status"] == "accepted" and near["response_seconds"] is not None
     assert j["items"][0]["name"] == "Kottu" and j["money"]["total"] == 900.0

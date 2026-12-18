@@ -536,6 +536,7 @@ async def food_order_feed(
         })
     for rd in rounds:
         rd.pop("_at", None)
+        rd["drivers"].sort(key=lambda x: (x["name"] or "").casefold())
 
     item_ids = {i.menu_item_id for i in o.items if i.menu_item_id}
     names = {}
