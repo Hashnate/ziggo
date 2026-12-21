@@ -679,6 +679,48 @@ def _driver_gender_clause(gender: str):
     return None
 
 
+def _driver_id_number_clause(search: str):
+    """Match a NIC or license number, ignoring spaces, dashes and letter case.
+    None when the search has nothing to compare."""
+    wanted = re.sub(r"[\s-]", "", search or "").upper()
+    if not wanted:
+        return None
+
+    def plain(column):
+        return func.replace(func.replace(func.upper(column), " ", ""), "-", "")
+
+    return or_(
+        plain(Driver.nic_number).contains(wanted, autoescape=True),
+        plain(Driver.license_number).contains(wanted, autoescape=True),
+    )
+
+
+def _driver_search_clause(search: str):
+    """The Drivers page search box, shared by the list and its export."""
+    term = f"%{search.strip()}%"
+    matches = [
+        User.full_name.ilike(term),
+        User.phone_number.ilike(term),
+        User.email.ilike(term),
+        Driver.vehicle_number.ilike(term),
+        Driver.vehicle_model.ilike(term),
+        Driver.area.ilike(term),
+    ]
+    id_number = _driver_id_number_clause(search)
+    if id_number is not None:
+        matches.append(id_number)
+    return or_(*matches)
+
+
+async def _driver_clash(db: AsyncSession, label: str, driver: Driver) -> tuple[str, dict]:
+    """Say which driver already holds a NIC, license, vehicle or phone number,
+    with a link to open them."""
+    owner = await db.get(User, driver.user_id) if driver.user_id else None
+    who = ", ".join(x for x in ((owner.full_name or "").strip(), owner.phone_number) if x) if owner else ""
+    text = f"{label} already in use by {who} (Driver #{driver.id})" if who else f"{label} already in use by Driver #{driver.id}"
+    return text, {"url": f"/admin/drivers/{driver.id}/edit", "text": "Open driver"}
+
+
 @router.get("/drivers", response_class=HTMLResponse)
 async def admin_drivers(
     request: Request,
@@ -837,21 +879,15 @@ async def admin_drivers(
             # Show all drivers including drafts
             pass
         elif status == "all":
-            # Show completed / submitted registrations by default
-            where_clauses.append(is_submitted_driver)
-            
-        if search:
-            search_term = f"%{search.strip()}%"
+            # Show completed / submitted registrations by default. An unfinished one
+            # still holds its NIC and license, so searching those finds it too.
+            id_number = _driver_id_number_clause(search)
             where_clauses.append(
-                or_(
-                    User.full_name.ilike(search_term),
-                    User.phone_number.ilike(search_term),
-                    User.email.ilike(search_term),
-                    Driver.vehicle_number.ilike(search_term),
-                    Driver.vehicle_model.ilike(search_term),
-                    Driver.area.ilike(search_term),
-                )
+                is_submitted_driver if id_number is None else or_(is_submitted_driver, id_number)
             )
+
+        if search.strip():
+            where_clauses.append(_driver_search_clause(search))
         gender_clause = _driver_gender_clause(gender)
         if gender_clause is not None:
             where_clauses.append(gender_clause)
@@ -1011,22 +1047,15 @@ async def admin_drivers_export(
         where_clauses.append(is_submitted_driver)
         filename = "ziggo-drivers-pending.csv"
     else:
-        # Default: all registered (submitted) drivers
-        where_clauses.append(is_submitted_driver)
+        # Default: all registered (submitted) drivers, as on the page
+        id_number = _driver_id_number_clause(search)
+        where_clauses.append(
+            is_submitted_driver if id_number is None else or_(is_submitted_driver, id_number)
+        )
         filename = "ziggo-drivers-registered.csv"
 
     if search and search.strip():
-        search_term = f"%{search.strip()}%"
-        where_clauses.append(
-            or_(
-                User.full_name.ilike(search_term),
-                User.phone_number.ilike(search_term),
-                User.email.ilike(search_term),
-                Driver.vehicle_number.ilike(search_term),
-                Driver.vehicle_model.ilike(search_term),
-                Driver.area.ilike(search_term),
-            )
-        )
+        where_clauses.append(_driver_search_clause(search))
     gender_clause = _driver_gender_clause(gender)
     if gender_clause is not None:
         where_clauses.append(gender_clause)
@@ -1354,9 +1383,15 @@ async def admin_drivers_new_submit(
         await db.execute(select(User).where(User.phone_number == phone_number))
     ).scalars().first()
     if existing:
+        error, error_link = "Phone number already registered", None
+        holder = (await db.execute(select(Driver).where(Driver.user_id == existing.id))).scalars().first()
+        if holder:
+            error, error_link = await _driver_clash(db, "Phone number", holder)
+        elif existing.role == UserRole.CUSTOMER:
+            error = "Phone number already registered to a customer account"
         return templates.TemplateResponse(
             request, "driver_new.html",
-            {"request": request, "active_page": "drivers", "error": "Phone number already registered", "form": form, "documents": docs, "categories": categories},
+            {"request": request, "active_page": "drivers", "error": error, "error_link": error_link, "form": form, "documents": docs, "categories": categories},
             status_code=409,
         )
 
@@ -1365,10 +1400,12 @@ async def admin_drivers_new_submit(
         (Driver.license_number, license_number, "License"),
         (Driver.vehicle_number, vehicle_number, "Vehicle number"),
     ]:
-        if (await db.execute(select(Driver).where(field == value))).scalars().first():
+        clash = (await db.execute(select(Driver).where(field == value))).scalars().first()
+        if clash:
+            error, error_link = await _driver_clash(db, label, clash)
             return templates.TemplateResponse(
                 request, "driver_new.html",
-                {"request": request, "active_page": "drivers", "error": f"{label} already in use", "form": form, "documents": docs, "categories": categories},
+                {"request": request, "active_page": "drivers", "error": error, "error_link": error_link, "form": form, "documents": docs, "categories": categories},
                 status_code=409,
             )
 
@@ -1904,6 +1941,7 @@ async def admin_drivers_edit_submit(
         status: int = 400,
         toast_title: str = "Update Failed",
         clash_info: Optional[dict] = None,
+        error_link: Optional[dict] = None,
     ):
         docs, driver_vehicles = await _load_driver_edit_extras(db, d)
         return templates.TemplateResponse(
@@ -1919,6 +1957,7 @@ async def admin_drivers_edit_submit(
                 "error": msg,
                 "toast_title": toast_title,
                 "clash_info": clash_info,
+                "error_link": error_link,
                 "form_phone": raw_phone_input,
                 "back_url": back_url,
             },
@@ -1978,10 +2017,12 @@ async def admin_drivers_edit_submit(
             await db.execute(select(Driver).where(field == value, Driver.id != d.id))
         ).scalars().first()
         if clash:
+            error, error_link = await _driver_clash(db, label, clash)
             return await _err(
-                f"{label} '{value}' is already in use by Driver #{clash.id}.",
+                error,
                 status=409,
                 toast_title=f"Duplicate {label}",
+                error_link=error_link,
             )
 
     # Photo handling: new upload wins; otherwise keep or clear based on remove_photo

@@ -9,6 +9,9 @@
         {% if error %}
         <div class="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl font-bold text-sm">
             <i class="fas fa-exclamation-circle mr-1"></i> {{ error }}
+            {% if error_link %}
+            <a href="{{ error_link.url }}" target="_blank" class="ml-1 underline hover:text-red-900">{{ error_link.text }}</a>
+            {% endif %}
         </div>
         {% endif %}
 
