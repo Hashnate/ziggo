@@ -38,17 +38,42 @@ class _RentalHomeScreenState extends State<RentalHomeScreen> {
   bool _busy = false;
 
   static const _vehicles = [
-    ('mini', 'Mini', Icons.directions_car_rounded, 3, 1100),
-    ('car', 'Car', Icons.directions_car_filled_rounded, 4, 1300),
-    ('minivan', 'Minivan', Icons.airport_shuttle_rounded, 5, 1200),
-    ('van', 'Van', Icons.airport_shuttle_outlined, 10, 2500),
+    ('mini', 'Mini', Icons.directions_car_rounded, 3, 1200),
+    ('car', 'Car', Icons.directions_car_filled_rounded, 4, 1200),
+    ('wagon r', 'Minivan', Icons.airport_shuttle_rounded, 5, 1200),
+    ('van', 'Van', Icons.airport_shuttle_outlined, 10, 1800),
   ];
+
+  final Map<String, double> _serverPrices = {};
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _useCurrentLocationForPickup();
+      _loadServerPrices();
+    });
+  }
+
+  Future<void> _loadServerPrices() async {
+    final loc = _pickup?.location ?? kColomboPlaces[0].location;
+    final bp = context.read<BookingProvider>();
+    final bulk = await bp.estimateFaresBulk(
+      serviceTypes: _vehicles.map((v) => v.$1).toList(),
+      pickup: loc,
+      drop: loc,
+      isRental: true,
+      rentalHours: _hours,
+    );
+    if (!mounted || bulk == null) return;
+    setState(() {
+      _serverPrices.clear();
+      for (final entry in bulk.entries) {
+        final data = entry.value;
+        if (data is Map && data['final_amount'] != null) {
+          _serverPrices[entry.key] = (data['final_amount'] as num).toDouble();
+        }
+      }
     });
   }
 
@@ -115,6 +140,7 @@ class _RentalHomeScreenState extends State<RentalHomeScreen> {
             isNow: _isNow,
             scheduledDate: _scheduledDate,
             scheduledTime: _scheduledTime,
+            friend: _friend,
           ),
         ),
       );
@@ -431,8 +457,7 @@ class _RentalHomeScreenState extends State<RentalHomeScreen> {
       child: Row(
         children: _vehicles.map((v) {
           final sel = _vehicleType == v.$1;
-          final extraKm = _distance > 5 ? (_distance - 5) : 0;
-          final totalPrice = (v.$5 * _hours) + (extraKm * 140);
+          final totalPrice = _serverPrices[v.$1] ?? (v.$5 * _hours).toDouble();
           return GestureDetector(
             onTap: () => setState(() => _vehicleType = v.$1),
             child: Container(
@@ -504,6 +529,7 @@ class _RentalHomeScreenState extends State<RentalHomeScreen> {
                             _hours--;
                             if (_distance > 5) _distance -= 5;
                           });
+                          _loadServerPrices();
                         }
                       },
                       child: Container(
@@ -524,6 +550,7 @@ class _RentalHomeScreenState extends State<RentalHomeScreen> {
                             _hours++;
                             if (_distance < 70) _distance += 5;
                           });
+                          _loadServerPrices();
                         }
                       },
                       child: Container(
@@ -827,16 +854,6 @@ class _RentalHomeScreenState extends State<RentalHomeScreen> {
                       leading: const Icon(Icons.person_outline_rounded, color: AppColors.textPrimary),
                       title: const Text('Set as you', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                       trailing: _friend == null ? const Icon(Icons.check_circle_rounded, color: AppColors.primary) : null,
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      onTap: () {
-                        setState(() => _friend = (name: 'John Doe', phone: '+94771234567'));
-                        Navigator.pop(ctx);
-                      },
-                      leading: const Icon(Icons.history_rounded, color: AppColors.textPrimary),
-                      title: const Text('Recent contacts (1)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
                     ),
                   ],
                 ),

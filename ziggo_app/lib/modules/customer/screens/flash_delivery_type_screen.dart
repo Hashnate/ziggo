@@ -246,7 +246,10 @@ class _FlashDeliveryTypeScreenState extends State<FlashDeliveryTypeScreen> {
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
-                      onTap: _showIWantToSheet,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const FlashHomeScreen(isSend: true)),
+                      ),
                     ),
                     const SizedBox(height: 16),
                     _buildNewDeliveryCard(

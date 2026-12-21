@@ -71,6 +71,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   String? _requestErrorNotice;
   String? get requestErrorNotice => _requestErrorNotice;
+  String? _lastOrderError;
+  String? get lastOrderError => _lastOrderError;
   void clearRequestErrorNotice() => _requestErrorNotice = null;
   String? _lastAcceptError;
   int? _acceptingRequestId;
@@ -563,6 +565,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     final order = _activeMarketOrder;
     if (order == null) return false;
     final id = order['id'];
+    _lastOrderError = null;
     try {
       await ApiClient.instance.dio.patch(
         '/market/orders/$id/status',
@@ -577,7 +580,9 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       notifyListeners();
       return true;
-    } on DioException {
+    } on DioException catch (e) {
+      _lastOrderError = e.response?.data?['detail']?.toString() ?? 'Could not update order status.';
+      notifyListeners();
       return false;
     }
   }
@@ -789,6 +794,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
     final order = _activeFoodOrder;
     if (order == null) return false;
     final id = order['id'];
+    _lastOrderError = null;
     try {
       await ApiClient.instance.dio.patch(
         '/food/orders/$id/status',
@@ -803,7 +809,9 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       notifyListeners();
       return true;
-    } on DioException {
+    } on DioException catch (e) {
+      _lastOrderError = e.response?.data?['detail']?.toString() ?? 'Could not update order status.';
+      notifyListeners();
       return false;
     }
   }

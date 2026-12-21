@@ -66,6 +66,7 @@ from .market import (
     MarketAd,
     MarketDeal,
     MarketCategory,
+    FavoriteMarketVendor,
 )
 from .event import Event, EventTicketTier, EventOrder, EventOrderItem, EventOrderStatus
 from .job import JobOpening, JobApplication
@@ -136,6 +137,7 @@ __all__ = [
     "MarketAd",
     "MarketDeal",
     "MarketCategory",
+    "FavoriteMarketVendor",
     "Event",
     "EventTicketTier",
     "EventOrder",

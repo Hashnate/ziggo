@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../../../app/app_colors.dart';
 import '../payment_methods_provider.dart';
 import '../wallet_provider.dart';
-import '../promos_provider.dart';
 import 'payment_methods_screen.dart';
 import '../../../core/utils/amount_format.dart';
 
@@ -31,7 +30,6 @@ class _PaymentSelectionScreenState extends State<PaymentSelectionScreen> {
       context.read<PaymentMethodsProvider>().fetchCards();
       context.read<PaymentMethodsProvider>().fetchCorporateProfile();
       context.read<WalletProvider>().refresh();
-      context.read<PromosProvider>().refresh();
     });
   }
 
@@ -39,7 +37,6 @@ class _PaymentSelectionScreenState extends State<PaymentSelectionScreen> {
   Widget build(BuildContext context) {
     final cardsProvider = context.watch<PaymentMethodsProvider>();
     final walletProvider = context.watch<WalletProvider>();
-    final promosProvider = context.watch<PromosProvider>();
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -113,19 +110,6 @@ class _PaymentSelectionScreenState extends State<PaymentSelectionScreen> {
                 child: const Icon(Icons.payments_rounded, color: Colors.green, size: 22),
               ),
               onTap: () => _selectPayment('cash'),
-            ),
-            const Divider(height: 1, indent: 20, endIndent: 20),
-
-            // Points Option
-            _buildPaymentTile(
-              value: 'points',
-              title: 'Points ${formatAmount(promosProvider.points)}',
-              icon: const Icon(Icons.stars_rounded, color: Colors.amber, size: 24),
-              trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-              onTap: () {
-                // Toggle point redemption logic if needed, or simply return 'points'
-                _selectPayment('points');
-              },
             ),
             const Divider(height: 1, indent: 20, endIndent: 20),
 

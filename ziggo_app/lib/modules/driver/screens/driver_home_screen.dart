@@ -61,7 +61,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   // BRD: speed display + mute toggle
   double _speedKmh = 0;          // updated by the geolocator stream
   double _heading = 0.0;         // updated by the geolocator stream to orient location arrow
-  bool _muted = false;           // local-only — wired into TTS when we add it
   StreamSubscription<Position>? _speedSub;
   StreamSubscription<RemoteMessage>? _notificationSubscription;
   StreamSubscription? _wsSub;
@@ -558,9 +557,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           backgroundColor: AppColors.success,
-          content: Text('Thanks — drivers near you have been warned.'),
+          content: Text('Thanks, your report was sent.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -1560,8 +1559,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
               top: MediaQuery.of(context).padding.top + 12,
               child: _DriverHUD(
                 speedKmh: _speedKmh,
-                muted: _muted,
-                onToggleMute: () => setState(() => _muted = !_muted),
                 onReportIncident: _reportIncident,
                 onOpenNavigation: (mapNavLat != null && mapNavLng != null)
                     ? () => _openNavigation(mapNavLat!, mapNavLng!)
@@ -3895,7 +3892,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                         final ok = isMarket
                             ? await driver.updateMarketOrderStatus(nextStatus!)
                             : await driver.updateFoodOrderStatus(nextStatus!);
-                        if (ok && nextStatus == 'delivered' && mounted) {
+                        if (!ok && mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: AppColors.error,
+                              content: Text(driver.lastOrderError ?? 'Could not update order status. Please try again.'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        } else if (ok && nextStatus == 'delivered' && mounted) {
                            Navigator.push(
                             context,
                             MaterialPageRoute(
@@ -5477,14 +5482,10 @@ class _PendingApprovalScreen extends StatelessWidget {
 /// the SOS/incident quick-report. Floats over the map top-right.
 class _DriverHUD extends StatelessWidget {
   final double speedKmh;
-  final bool muted;
-  final VoidCallback onToggleMute;
   final VoidCallback onReportIncident;
   final VoidCallback? onOpenNavigation;
   const _DriverHUD({
     required this.speedKmh,
-    required this.muted,
-    required this.onToggleMute,
     required this.onReportIncident,
     this.onOpenNavigation,
   });
@@ -5522,25 +5523,6 @@ class _DriverHUD extends StatelessWidget {
                     letterSpacing: 0.6,
                   )),
             ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        // Mute toggle
-        GestureDetector(
-          onTap: onToggleMute,
-          child: Container(
-            width: 44, height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: muted ? AppColors.textTertiary : Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: AppStyles.shadowSm,
-            ),
-            child: Icon(
-              muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-              color: muted ? Colors.white : AppColors.textPrimary,
-              size: 20,
-            ),
           ),
         ),
         const SizedBox(height: 8),

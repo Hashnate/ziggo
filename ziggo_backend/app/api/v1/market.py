@@ -24,6 +24,7 @@ from ...models import (
     CustomerCard,
     Payment,
     MarketAd,
+    FavoriteMarketVendor,
 )
 from ...schemas.market_schema import (
     ProductResponse,
@@ -1410,3 +1411,98 @@ async def complete_self_pickup_order(
     )
     await db.commit()
     return {"ok": True, "status": order.status.value}
+
+
+@router.get("/favorites")
+async def list_market_favorites(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_role("customer")),
+):
+    """The caller's favorited Mart vendors."""
+    cust_q = await db.execute(select(Customer).where(Customer.user_id == user.id))
+    customer = cust_q.scalars().first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer profile not found")
+
+    fav_q = await db.execute(
+        select(MarketVendor)
+        .join(FavoriteMarketVendor, FavoriteMarketVendor.vendor_id == MarketVendor.id)
+        .where(FavoriteMarketVendor.customer_id == customer.id)
+        .order_by(FavoriteMarketVendor.id.desc())
+    )
+    out = []
+    for v in fav_q.scalars().all():
+        within = _is_within_hours(v.opening_time, v.closing_time)
+        is_open_now = (bool(v.is_open) if v.is_open is not None else True) and within
+        out.append({
+            "id": v.id,
+            "name": v.name,
+            "category": v.category,
+            "description": v.description,
+            "address": v.address,
+            "image_url": v.image_url,
+            "logo_url": v.logo_url,
+            "rating": float(v.rating or 0),
+            "delivery_fee": float(v.delivery_fee or 0),
+            "pickup_fee": float(v.pickup_fee) if v.pickup_fee is not None else 70.0,
+            "eta_minutes": v.eta_minutes,
+            "opening_time": v.opening_time,
+            "closing_time": v.closing_time,
+            "is_active": bool(v.is_active),
+            "is_open": bool(v.is_open) if v.is_open is not None else True,
+            "is_open_now": is_open_now,
+            "is_featured": bool(v.is_featured),
+        })
+    return out
+
+
+@router.post("/favorites/{vendor_id}", status_code=201)
+async def add_market_favorite(
+    vendor_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_role("customer")),
+):
+    """Idempotent — re-adding an existing favorite is a no-op."""
+    cust_q = await db.execute(select(Customer).where(Customer.user_id == user.id))
+    customer = cust_q.scalars().first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer profile not found")
+
+    v_q = await db.execute(select(MarketVendor).where(MarketVendor.id == vendor_id))
+    if not v_q.scalars().first():
+        raise HTTPException(status_code=404, detail="Vendor not found")
+
+    existing = await db.execute(
+        select(FavoriteMarketVendor).where(
+            FavoriteMarketVendor.customer_id == customer.id,
+            FavoriteMarketVendor.vendor_id == vendor_id,
+        )
+    )
+    if not existing.scalars().first():
+        db.add(FavoriteMarketVendor(customer_id=customer.id, vendor_id=vendor_id))
+        await db.commit()
+    return {"ok": True, "vendor_id": vendor_id, "is_favorite": True}
+
+
+@router.delete("/favorites/{vendor_id}")
+async def remove_market_favorite(
+    vendor_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_role("customer")),
+):
+    cust_q = await db.execute(select(Customer).where(Customer.user_id == user.id))
+    customer = cust_q.scalars().first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer profile not found")
+
+    fav_q = await db.execute(
+        select(FavoriteMarketVendor).where(
+            FavoriteMarketVendor.customer_id == customer.id,
+            FavoriteMarketVendor.vendor_id == vendor_id,
+        )
+    )
+    fav = fav_q.scalars().first()
+    if fav:
+        await db.delete(fav)
+        await db.commit()
+    return {"ok": True, "vendor_id": vendor_id, "is_favorite": False}

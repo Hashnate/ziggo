@@ -564,8 +564,6 @@ async def verify_preregister(
                 status=DriverStatus.PENDING
             ))
     else:
-        # User already exists, make sure they are marked as preregistered so they can bypass OTP
-        user.is_preregistered = True
         if req.role == "driver" and not getattr(user, "driver_profile", None):
             # Fetch user with relations first to be sure
             from sqlalchemy.orm import selectinload

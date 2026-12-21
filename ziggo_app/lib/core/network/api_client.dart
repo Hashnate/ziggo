@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 
 import '../services/app_version_service.dart';
 import '../storage/token_storage.dart';
@@ -25,13 +23,6 @@ class ApiClient {
         contentType: 'application/json',
       ),
     );
-    if (!kIsWeb) {
-      (_dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
-        final client = HttpClient();
-        client.badCertificateCallback = (cert, host, port) => true;
-        return client;
-      };
-    }
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {

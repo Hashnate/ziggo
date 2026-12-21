@@ -40,13 +40,41 @@ class MarketProvider extends ChangeNotifier {
   bool get isQuoting => _isQuoting;
   Set<int> get favourites => _favourites;
 
-  void toggleFavourite(int vendorId) {
-    if (_favourites.contains(vendorId)) {
+  Future<void> fetchFavourites() async {
+    try {
+      final resp = await ApiClient.instance.dio.get('/market/favorites');
+      final list = resp.data as List? ?? const [];
+      _favourites
+        ..clear()
+        ..addAll(list.whereType<Map>().map((e) => (e['id'] as num).toInt()));
+      notifyListeners();
+    } on DioException {
+      // ignore (e.g. guest mode)
+    }
+  }
+
+  Future<void> toggleFavourite(int vendorId) async {
+    final wasFav = _favourites.contains(vendorId);
+    if (wasFav) {
       _favourites.remove(vendorId);
     } else {
       _favourites.add(vendorId);
     }
     notifyListeners();
+    try {
+      if (wasFav) {
+        await ApiClient.instance.dio.delete('/market/favorites/$vendorId');
+      } else {
+        await ApiClient.instance.dio.post('/market/favorites/$vendorId');
+      }
+    } on DioException {
+      if (wasFav) {
+        _favourites.add(vendorId);
+      } else {
+        _favourites.remove(vendorId);
+      }
+      notifyListeners();
+    }
   }
 
   bool isFavourite(int vendorId) => _favourites.contains(vendorId);

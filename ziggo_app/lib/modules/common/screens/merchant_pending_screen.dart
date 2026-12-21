@@ -12,12 +12,14 @@ class MerchantPendingScreen extends StatelessWidget {
   final String businessType; // "restaurant" or "market stall"
   final IconData icon;
   final VoidCallback? onClose;
+  final Future<void> Function()? onRefresh;
 
   const MerchantPendingScreen({
     super.key,
     required this.businessType,
     required this.icon,
     this.onClose,
+    this.onRefresh,
   });
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -90,9 +92,19 @@ class MerchantPendingScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
+        child: RefreshIndicator(
+          onRefresh: () async {
+            if (onRefresh != null) await onRefresh!();
+          },
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SizedBox(height: 12),
@@ -231,6 +243,11 @@ class MerchantPendingScreen extends StatelessWidget {
           ),
         ),
       ),
+    ),
+    ),
+    ),
+    ),
+    ),
     );
   }
 }

@@ -334,8 +334,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             icon: Icons.phone_iphone_rounded,
             title: 'Mobile',
             subtitle: auth.phoneNumber ?? 'Not provided',
-            trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
-            onTap: () {}, // Mobile cannot be edited
           ),
           _listTile(
             icon: Icons.email_outlined,
@@ -445,7 +443,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     required dynamic title, // String or Widget
     String? subtitle,
     Widget? trailing,
-    required VoidCallback onTap,
+    VoidCallback? onTap,
   }) {
     return InkWell(
       onTap: onTap,

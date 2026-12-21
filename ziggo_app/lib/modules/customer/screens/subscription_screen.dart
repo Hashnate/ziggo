@@ -324,9 +324,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   static const _perks = [
-    {'icon': Icons.bolt, 'label': 'Priority driver matching'},
-    {'icon': Icons.local_offer, 'label': 'Exclusive promo codes'},
-    {'icon': Icons.support_agent, 'label': '24/7 premium support'},
-    {'icon': Icons.percent, 'label': 'Lower platform fees'},
+    {'icon': Icons.local_shipping_outlined, 'label': '50% off food and Mart delivery fee'},
   ];
 }

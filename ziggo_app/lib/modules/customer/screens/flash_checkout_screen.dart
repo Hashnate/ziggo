@@ -559,7 +559,7 @@ class _FlashCheckoutScreenState extends State<FlashCheckoutScreen> {
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'Island-wide • weight-based • Powered by CityPak',
+                    'Island-wide • weight-based',
                     style: TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 11,

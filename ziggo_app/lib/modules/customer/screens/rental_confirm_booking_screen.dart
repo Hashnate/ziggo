@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../core/map/places.dart';
-import '../../../core/network/api_client.dart';
 import '../booking_provider.dart';
 import 'ride_tracking_screen.dart';
 import 'payment_selection_screen.dart';
@@ -20,6 +19,7 @@ class RentalConfirmBookingScreen extends StatefulWidget {
   final bool isNow;
   final DateTime? scheduledDate;
   final TimeOfDay? scheduledTime;
+  final ({String name, String phone})? friend;
 
   const RentalConfirmBookingScreen({
     super.key,
@@ -31,6 +31,7 @@ class RentalConfirmBookingScreen extends StatefulWidget {
     this.isNow = true,
     this.scheduledDate,
     this.scheduledTime,
+    this.friend,
   });
 
   @override
@@ -41,6 +42,39 @@ class _RentalConfirmBookingScreenState extends State<RentalConfirmBookingScreen>
   bool _busy = false;
   String _selectedPayment = 'cash';
   String _selectedPromo = '';
+  Map<String, dynamic>? _estimate;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshEstimate());
+  }
+
+  Future<void> _refreshEstimate() async {
+    final res = await context.read<BookingProvider>().estimateFare(
+          serviceType: widget.vehicleType,
+          pickup: widget.pickup.location,
+          drop: widget.drop?.location ?? widget.pickup.location,
+          isRental: true,
+          rentalHours: widget.hours,
+          promoCode: _selectedPromo.isEmpty ? null : _selectedPromo,
+        );
+    if (!mounted) return;
+    setState(() => _estimate = res);
+  }
+
+  DateTime? _combinedScheduledTime() {
+    if (widget.isNow || widget.scheduledDate == null || widget.scheduledTime == null) {
+      return null;
+    }
+    return DateTime(
+      widget.scheduledDate!.year,
+      widget.scheduledDate!.month,
+      widget.scheduledDate!.day,
+      widget.scheduledTime!.hour,
+      widget.scheduledTime!.minute,
+    );
+  }
 
   Future<void> _confirmBooking() async {
     setState(() => _busy = true);
@@ -51,8 +85,12 @@ class _RentalConfirmBookingScreenState extends State<RentalConfirmBookingScreen>
           drop: widget.drop?.location ?? widget.pickup.location,
           dropAddress: widget.drop?.fullAddress ?? widget.pickup.fullAddress,
           paymentMethod: _selectedPayment,
+          promoCode: _selectedPromo.isEmpty ? null : _selectedPromo,
           isRental: true,
           rentalHours: widget.hours,
+          scheduledTime: _combinedScheduledTime(),
+          friendName: widget.friend?.name,
+          friendPhone: widget.friend?.phone,
         );
     if (!mounted) return;
     setState(() => _busy = false);
@@ -77,21 +115,16 @@ class _RentalConfirmBookingScreenState extends State<RentalConfirmBookingScreen>
   String _getVehicleName(String type) {
     if (type == 'car') return 'Car';
     if (type == 'mini') return 'Mini';
-    if (type == 'minivan') return 'Minivan';
+    if (type == 'minivan' || type == 'wagon r') return 'Minivan';
     if (type == 'van') return 'Van';
     return 'Vehicle';
   }
 
   double _calculateTotal() {
-    double base = 0;
-    if (widget.vehicleType == 'mini') base = 1100;
-    else if (widget.vehicleType == 'car') base = 1300;
-    else if (widget.vehicleType == 'minivan') base = 1200;
-    else if (widget.vehicleType == 'van') base = 2500;
-    else base = 1000;
-
-    double extraKm = widget.distance > 5 ? (widget.distance - 5) : 0;
-    return (base * widget.hours) + (extraKm * 140);
+    if (_estimate != null && _estimate!['final_amount'] != null) {
+      return (_estimate!['final_amount'] as num).toDouble();
+    }
+    return 0;
   }
 
   @override
@@ -119,10 +152,13 @@ class _RentalConfirmBookingScreenState extends State<RentalConfirmBookingScreen>
               borderRadius: BorderRadius.circular(20),
             ),
             child: Row(
-              children: const [
-                Icon(Icons.person_outline_rounded, size: 16, color: AppColors.primary),
-                SizedBox(width: 4),
-                Text('For Me', style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+              children: [
+                const Icon(Icons.person_outline_rounded, size: 16, color: AppColors.primary),
+                const SizedBox(width: 4),
+                Text(
+                  widget.friend?.name ?? 'For Me',
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                ),
               ],
             ),
           )
@@ -402,6 +438,7 @@ class _RentalConfirmBookingScreenState extends State<RentalConfirmBookingScreen>
                                 );
                                 if (result != null) {
                                   setState(() => _selectedPromo = result);
+                                  await _refreshEstimate();
                                 }
                               },
                               child: Text(_selectedPromo.isEmpty ? 'Add Promo' : 'Change Promo', style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 14)),
@@ -419,7 +456,10 @@ class _RentalConfirmBookingScreenState extends State<RentalConfirmBookingScreen>
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             const Text('Total Amount', style: TextStyle(fontSize: 15, color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
-                            Text('LKR ${formatAmount(totalAmount, 2)}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                            Text(
+                              _estimate == null ? 'Calculating...' : 'LKR ${formatAmount(totalAmount, 2)}',
+                              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                            ),
                           ],
                         ),
                       ],

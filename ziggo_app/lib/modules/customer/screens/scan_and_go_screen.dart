@@ -105,8 +105,19 @@ class _ScanAndGoScreenState extends State<ScanAndGoScreen> {
     String vehicle,
     String vehicleType,
   ) async {
-    Place? pickup = await MapsService.instance.currentLocationAsPlace() ??
-        const Place('Galle Face Green', 'Colombo 3', LatLng(6.9271, 79.8420));
+    Place? pickup = await MapsService.instance.currentLocationAsPlace();
+    if (pickup == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not get your current location. Please enable GPS and try again.'),
+            backgroundColor: AppColors.error,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
     Place? drop;
     String paymentMethod = 'cash';
     Map<String, dynamic>? estimate;

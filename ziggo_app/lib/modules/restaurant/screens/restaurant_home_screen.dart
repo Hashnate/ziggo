@@ -300,9 +300,10 @@ class _RestaurantHomeScreenState extends State<RestaurantHomeScreen>
       // Self-registration disabled — admin is the only path. Show a
       // "contact admin" screen with the phone number they signed in with so
       // they can give it to their account manager.
-      return const MerchantPendingScreen(
+      return MerchantPendingScreen(
         businessType: 'Restaurant',
         icon: Icons.restaurant_rounded,
+        onRefresh: () => context.read<RestaurantProvider>().loadProfile(),
       );
     }
 

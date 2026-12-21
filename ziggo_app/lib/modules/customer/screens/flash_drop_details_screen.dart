@@ -14,7 +14,6 @@ class FlashDropDetailsScreen extends StatefulWidget {
 
 class _FlashDropDetailsScreenState extends State<FlashDropDetailsScreen> {
   Place? _drop;
-  bool _proofOfDelivery = false;
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _notesController = TextEditingController();
@@ -58,12 +57,23 @@ class _FlashDropDetailsScreenState extends State<FlashDropDetailsScreen> {
       Navigator.pop(context);
       return;
     }
+    final name = _nameController.text.trim();
+    final phone = _phoneController.text.trim();
+    if (name.isEmpty || phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter receiver name and phone number'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     Navigator.pop(context, {
       'place': _drop,
-      'name': _nameController.text.trim(),
-      'phone': _phoneController.text.trim(),
+      'name': name,
+      'phone': phone,
       'notes': _notesController.text.trim(),
-      'proofOfDelivery': _proofOfDelivery,
     });
   }
 
@@ -205,38 +215,6 @@ class _FlashDropDetailsScreenState extends State<FlashDropDetailsScreen> {
                               hintStyle: TextStyle(color: AppColors.textTertiary, fontWeight: FontWeight.w600),
                             ),
                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                          child: Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
-                                  'Proof of delivery',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 15,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: Checkbox(
-                                  value: _proofOfDelivery,
-                                  onChanged: (val) {
-                                    setState(() {
-                                      _proofOfDelivery = val ?? false;
-                                    });
-                                  },
-                                  activeColor: AppColors.primary,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                                ),
-                              ),
-                            ],
                           ),
                         ),
                       ],

@@ -155,10 +155,6 @@ class _EventHomeScreenState extends State<EventHomeScreen> {
             iconTheme: const IconThemeData(color: Colors.white),
             actions: [
               IconButton(
-                icon: const Icon(Icons.help_outline_rounded),
-                onPressed: () {},
-              ),
-              IconButton(
                 icon: const Icon(Icons.confirmation_number_outlined),
                 onPressed: () {
                   Navigator.push(
@@ -667,14 +663,6 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.primary),
                           ),
                         ],
-                        const SizedBox(height: 20),
-                        Row(
-                          children: const [
-                            _OfferChip(label: 'NTB Offer'),
-                            SizedBox(width: 12),
-                            _OfferChip(label: 'Save Up to 5000'),
-                          ],
-                        ),
                       ],
                     ),
                   ),

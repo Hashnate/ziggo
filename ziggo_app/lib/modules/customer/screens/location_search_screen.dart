@@ -189,6 +189,9 @@ class _LocationSearchScreenState extends State<LocationSearchScreen> {
             initialTripType: _tripType,
             isTruckMode: widget.isTruckMode,
             startWithPickup: _isPickupFocused,
+            initialFriend: _friend,
+            initialStops: _stops,
+            initialScheduledTime: widget.initialScheduledTime,
           ),
         ),
       );
@@ -641,6 +644,9 @@ class _LocationSearchScreenState extends State<LocationSearchScreen> {
                     initialTripType: _tripType,
                     isTruckMode: widget.isTruckMode,
                     startWithPickup: _isPickupFocused,
+                    initialFriend: _friend,
+                    initialStops: _stops,
+                    initialScheduledTime: widget.initialScheduledTime,
                   ),
                 ),
               );
@@ -882,17 +888,6 @@ class _LocationSearchScreenState extends State<LocationSearchScreen> {
                       leading: const Icon(Icons.person_outline_rounded, color: AppColors.textPrimary),
                       title: const Text('Set as you', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                       trailing: _friend == null ? const Icon(Icons.check_circle_rounded, color: AppColors.primary) : null,
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      onTap: () {
-                        // Mock recent contact
-                        setState(() => _friend = (name: 'John Doe', phone: '+94771234567'));
-                        Navigator.pop(ctx);
-                      },
-                      leading: const Icon(Icons.history_rounded, color: AppColors.textPrimary),
-                      title: const Text('Recent contacts (1)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
                     ),
                   ],
                 ),

@@ -18,6 +18,9 @@ class MapLocationSelectionScreen extends StatefulWidget {
   final String initialTripType;
   final bool isTruckMode;
   final bool startWithPickup;
+  final ({String name, String phone})? initialFriend;
+  final List<Place> initialStops;
+  final DateTime? initialScheduledTime;
 
   const MapLocationSelectionScreen({
     super.key,
@@ -26,6 +29,9 @@ class MapLocationSelectionScreen extends StatefulWidget {
     this.initialTripType = 'one_way',
     this.isTruckMode = false,
     this.startWithPickup = false,
+    this.initialFriend,
+    this.initialStops = const [],
+    this.initialScheduledTime,
   });
 
   @override
@@ -209,7 +215,10 @@ class _MapLocationSelectionScreenState extends State<MapLocationSelectionScreen>
           pickup: _pickup!,
           drop: _drop!,
           tripType: _tripType,
+          friend: widget.initialFriend,
           isTruckMode: widget.isTruckMode,
+          stops: widget.initialStops,
+          scheduledTime: widget.initialScheduledTime,
         ),
       ),
     );

@@ -228,7 +228,8 @@ class _CourierLocationDetailsScreenState extends State<CourierLocationDetailsScr
                           icon: Icons.location_city_rounded,
                           title: 'City',
                           subtitle: _location?.area.isNotEmpty == true ? _location!.area : 'City',
-                          onTap: () {}, // Auto-populated
+                          onTap: null,
+                          showChevron: false,
                         ),
                         const Divider(height: 1),
                         _buildRow(
@@ -288,7 +289,8 @@ class _CourierLocationDetailsScreenState extends State<CourierLocationDetailsScr
     required IconData icon,
     required String title,
     String? subtitle,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
+    bool showChevron = true,
   }) {
     return InkWell(
       onTap: onTap,
@@ -326,7 +328,8 @@ class _CourierLocationDetailsScreenState extends State<CourierLocationDetailsScr
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
+            if (showChevron)
+              const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
           ],
         ),
       ),

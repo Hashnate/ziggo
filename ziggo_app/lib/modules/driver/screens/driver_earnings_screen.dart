@@ -614,7 +614,56 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
               )
             else
               _breakdownCard(_summary),
-            const SizedBox(height: 24),
+            if (_fareCard != null) ...[
+              const SizedBox(height: 24),
+              const Text(
+                'FARE CARD',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 11,
+                  letterSpacing: 1.4,
+                ),
+              ),
+              const SizedBox(height: 10),
+              _fareCardView(_fareCard!),
+            ],
+            const SizedBox(height: 16),
+            GestureDetector(
+              onTap: () async {
+                final saved = await _showConnectBankDialog();
+                if (saved == true && mounted) {
+                  await _load();
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                decoration: BoxDecoration(
+                  color: kDriverCard,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.divider),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.account_balance_rounded,
+                        color: AppColors.primary, size: 20),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Bank details',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded,
+                        color: AppColors.textTertiary),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             GestureDetector(
               onTap: () => Navigator.push(
                 context,

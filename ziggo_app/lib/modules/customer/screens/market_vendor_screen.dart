@@ -1373,8 +1373,26 @@ class _ProductTile extends StatelessWidget {
     if (qty == 0) {
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () {
-          context.read<MarketProvider>().addToCart(vendorId, product, vendor: vendor);
+        onTap: () async {
+          final mp = context.read<MarketProvider>();
+          if (mp.cart.isNotEmpty &&
+              mp.activeVendorId != null &&
+              mp.activeVendorId != vendorId) {
+            final yes = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Start a new cart?'),
+                content: const Text('Your cart has items from another store. Clear it and add this item instead?'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep cart')),
+                  ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Start new')),
+                ],
+              ),
+            );
+            if (yes != true) return;
+          }
+          if (!context.mounted) return;
+          mp.addToCart(vendorId, product, vendor: vendor);
         },
         child: Container(
           height: 30,
@@ -1582,8 +1600,26 @@ class _ProductRow extends StatelessWidget {
     if (qty == 0) {
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () {
-          context.read<MarketProvider>().addToCart(vendorId, product, vendor: vendor);
+        onTap: () async {
+          final mp = context.read<MarketProvider>();
+          if (mp.cart.isNotEmpty &&
+              mp.activeVendorId != null &&
+              mp.activeVendorId != vendorId) {
+            final yes = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Start a new cart?'),
+                content: const Text('Your cart has items from another store. Clear it and add this item instead?'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep cart')),
+                  ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Start new')),
+                ],
+              ),
+            );
+            if (yes != true) return;
+          }
+          if (!context.mounted) return;
+          mp.addToCart(vendorId, product, vendor: vendor);
         },
         child: Container(
           height: 30,

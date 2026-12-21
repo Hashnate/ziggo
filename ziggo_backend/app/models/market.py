@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     JSON,
     Text,
+    UniqueConstraint,
     Enum as SQLEnum,
 )
 from sqlalchemy.orm import relationship
@@ -228,5 +229,23 @@ class MarketCategory(Base):
     image_url = Column(String(255))
     display_order = Column(Integer, nullable=False, default=0)
     is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class FavoriteMarketVendor(Base):
+    __tablename__ = "favorite_market_vendors"
+    __table_args__ = (
+        UniqueConstraint(
+            "customer_id", "vendor_id", name="uq_favorite_customer_market_vendor"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(
+        Integer, ForeignKey("customers.id", ondelete="CASCADE"), index=True
+    )
+    vendor_id = Column(
+        Integer, ForeignKey("market_vendors.id", ondelete="CASCADE"), index=True
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

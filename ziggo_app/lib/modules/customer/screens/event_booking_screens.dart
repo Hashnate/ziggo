@@ -125,15 +125,6 @@ class _EventCartScreenState extends State<EventCartScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           _eventStrip(ev, startsAt),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: const [
-              _OfferChip(label: 'NTB Offer'),
-              _OfferChip(label: 'Save Up to 5000'),
-            ],
-          ),
           const SizedBox(height: 20),
           Text('Available Tickets',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
@@ -843,7 +834,7 @@ class _EventSummaryScreenState extends State<EventSummaryScreen> {
                             const Text('Promo Code', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
                             Text(
                               _promoCode == null || _promoCode!.isEmpty
-                                  ? '4 promotions available'
+                                  ? 'Tap to apply a code'
                                   : '$_promoCode · ${_promoCheck.status(_promoCode!)}',
                               style: TextStyle(
                                 fontSize: 12,
@@ -857,15 +848,6 @@ class _EventSummaryScreenState extends State<EventSummaryScreen> {
                         ),
                       ),
                       const Icon(Icons.chevron_right_rounded, color: Colors.grey),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: const [
-                      _OfferChip(label: 'NTB Offer'),
-                      _OfferChip(label: 'Save Up to 5000'),
                     ],
                   ),
                 ],

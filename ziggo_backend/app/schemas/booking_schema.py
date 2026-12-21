@@ -132,6 +132,8 @@ class BookingCreate(BaseModel):
     parcel_weight_kg: Optional[float] = None
     receiver_name: Optional[str] = None
     receiver_phone: Optional[str] = None
+    friend_name: Optional[str] = None
+    friend_phone: Optional[str] = None
     parcel_instructions: Optional[str] = None
     # Courier (island-wide, weight-priced) parcel delivery.
     is_courier: bool = False

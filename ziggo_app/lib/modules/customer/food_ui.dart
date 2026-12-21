@@ -323,7 +323,24 @@ class DishTile extends StatelessWidget {
     }
     if (qty == 0) {
       return GestureDetector(
-        onTap: () {
+        onTap: () async {
+          if (food.cart.isNotEmpty &&
+              food.activeRestaurantId != null &&
+              food.activeRestaurantId != restaurant['id']) {
+            final yes = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Start a new cart?'),
+                content: const Text('Your cart has items from another restaurant. Clear it and add this item instead?'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep cart')),
+                  ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Start new')),
+                ],
+              ),
+            );
+            if (yes != true) return;
+          }
+          if (!context.mounted) return;
           food.setActiveRestaurant(restaurant);
           if (hasPortions) {
             _showPortionSelector(context, food, item, restaurant);

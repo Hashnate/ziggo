@@ -844,8 +844,65 @@ class _FlashTrackingScreenState extends State<FlashTrackingScreen> with SingleTi
                                   if (status == 'searching' || status == 'accepted')
                                     GestureDetector(
                                       onTap: () async {
-                                        await context.read<BookingProvider>().cancelActive();
-                                        if (context.mounted) Navigator.pop(context);
+                                        final reason = await showModalBottomSheet<String>(
+                                          context: context,
+                                          backgroundColor: Colors.white,
+                                          shape: const RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                                          ),
+                                          builder: (ctx) => SafeArea(
+                                            child: Padding(
+                                              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                                children: [
+                                                  const Text(
+                                                    'Cancel Delivery',
+                                                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  const Text(
+                                                    'Please tell us why you are cancelling.',
+                                                    style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                                                  ),
+                                                  const SizedBox(height: 12),
+                                                  for (final r in const [
+                                                    'Courier is too far',
+                                                    'Wait time is too long',
+                                                    'Changed my mind',
+                                                    'Booked by mistake',
+                                                    'Found another courier',
+                                                  ])
+                                                    ListTile(
+                                                      title: Text(r, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                                      trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                                                      onTap: () => Navigator.pop(ctx, r),
+                                                    ),
+                                                  TextButton(
+                                                    onPressed: () => Navigator.pop(ctx),
+                                                    child: const Text('Nevermind, don\'t cancel'),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                        if (reason == null || !context.mounted) return;
+                                        final provider = context.read<BookingProvider>();
+                                        final ok = await provider.cancelAcceptedRide(reason);
+                                        if (!context.mounted) return;
+                                        if (!ok) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              backgroundColor: AppColors.error,
+                                              content: Text(provider.lastError ?? 'Could not cancel the delivery. Please try again.'),
+                                              behavior: SnackBarBehavior.floating,
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                        Navigator.pop(context);
                                       },
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1179,15 +1236,6 @@ class _DriverCard extends StatelessWidget {
             ),
           ] else ...[
             const SizedBox(height: 2),
-            Text(
-              'Backend not reloaded! Missing completed_trips key. Keys present: ${d.keys.join(", ")}',
-              maxLines: 10,
-              style: const TextStyle(
-                color: Colors.red,
-                fontWeight: FontWeight.bold,
-                fontSize: 10,
-              ),
-            ),
           ],
           const SizedBox(height: 12),
           Row(

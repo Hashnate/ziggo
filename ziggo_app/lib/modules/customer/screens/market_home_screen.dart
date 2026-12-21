@@ -50,6 +50,7 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
       context.read<MarketProvider>().fetchAds();
       context.read<MarketProvider>().fetchDeals();
       context.read<MarketProvider>().fetchCategories();
+      context.read<MarketProvider>().fetchFavourites();
       context.read<AddressesProvider>().refresh();
     });
     _bannerTimer = Timer.periodic(const Duration(seconds: 4), (_) {
@@ -349,6 +350,7 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
             await p.fetchAds(lat: lat, lng: lng);
             await p.fetchDeals();
             await p.fetchCategories();
+            await p.fetchFavourites();
           },
           child: CustomScrollView(
             slivers: [

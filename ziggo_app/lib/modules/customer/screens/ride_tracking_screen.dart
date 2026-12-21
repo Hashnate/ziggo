@@ -858,15 +858,25 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> with SingleTick
     );
     if (ok != true || !mounted) return;
     final bookingId = booking['id'] as int;
-    final pickup = LatLng(
-      (booking['pickup_lat'] as num).toDouble(),
-      (booking['pickup_lng'] as num).toDouble(),
-    );
+    final livePoint = await MapsService.instance.silentCurrentPoint();
+    double? lat = livePoint?.latitude;
+    double? lng = livePoint?.longitude;
+    if (lat == null || lng == null) {
+      final d = booking['driver'];
+      if (d is Map && d['current_lat'] != null && d['current_lng'] != null) {
+        lat = (d['current_lat'] as num).toDouble();
+        lng = (d['current_lng'] as num).toDouble();
+      } else {
+        lat = (booking['pickup_lat'] as num?)?.toDouble();
+        lng = (booking['pickup_lng'] as num?)?.toDouble();
+      }
+    }
+    if (!mounted) return;
     final provider = context.read<BookingProvider>();
     final sent = await provider.triggerSos(
       bookingId,
-      lat: pickup.latitude,
-      lng: pickup.longitude,
+      lat: lat,
+      lng: lng,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1922,15 +1932,6 @@ class _DriverCard extends StatelessWidget {
             ),
           ] else ...[
             const SizedBox(height: 2),
-            Text(
-              'Backend not reloaded! Missing completed_trips key. Keys present: ${d.keys.join(", ")}',
-              maxLines: 10,
-              style: const TextStyle(
-                color: Colors.red,
-                fontWeight: FontWeight.bold,
-                fontSize: 10,
-              ),
-            ),
           ],
           const SizedBox(height: 12),
           Row(

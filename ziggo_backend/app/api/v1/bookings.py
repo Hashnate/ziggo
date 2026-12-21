@@ -146,7 +146,12 @@ async def _customer_gender(db: AsyncSession, customer_id: Optional[int]) -> Opti
     return q.scalar()
 
 
-async def _booking_to_response(db: AsyncSession, booking: Booking) -> BookingResponse:
+async def _booking_to_response(
+    db: AsyncSession,
+    booking: Booking,
+    *,
+    include_otp: bool = True,
+) -> BookingResponse:
     # Reload with driver+user joined so we can show driver details to the customer,
     # and customer+user joined so the driver can see customer contact details.
     q = await db.execute(
@@ -246,7 +251,7 @@ async def _booking_to_response(db: AsyncSession, booking: Booking) -> BookingRes
         driver=driver_obj,
         customer_name=customer_name,
         customer_phone=customer_phone,
-        otp=b.otp,
+        otp=b.otp if include_otp else None,
         is_flash=bool(b.is_flash),
         parcel_type=b.parcel_type,
         parcel_weight_kg=float(b.parcel_weight_kg) if b.parcel_weight_kg else None,
@@ -737,6 +742,12 @@ async def create_booking(
         stops=[s.model_dump() for s in incoming_stops],
     )
 
+    # Reject unknown/unsupported payment methods (e.g. "points" while loyalty is off)
+    allowed_methods = {"cash", "wallet", "corporate"}
+    pm = (req.payment_method or "").strip()
+    if pm not in allowed_methods and not pm.startswith("card_"):
+        raise HTTPException(status_code=400, detail="Unsupported payment method")
+
     # If wallet payment, ensure balance
     corporate_acct = None
     if req.payment_method == "wallet" and float(customer.wallet_balance or 0) < fare["final_amount"]:
@@ -800,6 +811,13 @@ async def create_booking(
         else "RT" if req.is_rental
         else "ZG"
     )
+    receiver_name = (req.receiver_name or "").strip() or (
+        (req.friend_name or "").strip() if not (req.is_flash or req.is_courier) else ""
+    ) or None
+    receiver_phone = (req.receiver_phone or "").strip() or (
+        (req.friend_phone or "").strip() if not (req.is_flash or req.is_courier) else ""
+    ) or None
+
     booking = Booking(
         booking_ref=ref_prefix + secrets.token_hex(4).upper(),
         customer_id=customer.id,
@@ -830,8 +848,8 @@ async def create_booking(
         is_flash=req.is_flash,
         parcel_type=req.parcel_type,
         parcel_weight_kg=Decimal(str(req.parcel_weight_kg)) if req.parcel_weight_kg else None,
-        receiver_name=req.receiver_name,
-        receiver_phone=req.receiver_phone,
+        receiver_name=receiver_name,
+        receiver_phone=receiver_phone,
         parcel_instructions=req.parcel_instructions,
         is_courier=req.is_courier,
         courier_eta_days=fare.get("courier_eta_days") if req.is_courier else None,
@@ -1133,6 +1151,8 @@ async def scan_and_go_booking(
     customer = await _get_customer(db, user)
     if (req.payment_method or "").startswith("card_") and not ipay_service.card_payments_available():
         raise HTTPException(status_code=400, detail=ipay_service.CARD_PAYMENTS_COMING_SOON)
+    if (req.payment_method or "").strip() not in {"cash", "wallet"} and not (req.payment_method or "").startswith("card_"):
+        raise HTTPException(status_code=400, detail="Unsupported payment method")
 
     # Verify driver exists and is approved
     dq = await db.execute(
@@ -1181,6 +1201,13 @@ async def scan_and_go_booking(
     )
 
     now = datetime.now(timezone.utc)
+    receiver_name = (req.receiver_name or "").strip() or (
+        (req.friend_name or "").strip() if not (req.is_flash or req.is_courier) else ""
+    ) or None
+    receiver_phone = (req.receiver_phone or "").strip() or (
+        (req.friend_phone or "").strip() if not (req.is_flash or req.is_courier) else ""
+    ) or None
+
     booking = Booking(
         booking_ref=ref_prefix + secrets.token_hex(4).upper(),
         customer_id=customer.id,
@@ -1210,8 +1237,8 @@ async def scan_and_go_booking(
         is_flash=req.is_flash,
         parcel_type=req.parcel_type,
         parcel_weight_kg=Decimal(str(req.parcel_weight_kg)) if req.parcel_weight_kg else None,
-        receiver_name=req.receiver_name,
-        receiver_phone=req.receiver_phone,
+        receiver_name=receiver_name,
+        receiver_phone=receiver_phone,
         parcel_instructions=req.parcel_instructions,
         is_courier=req.is_courier,
         courier_eta_days=fare.get("courier_eta_days") if req.is_courier else None,
@@ -1566,7 +1593,9 @@ async def get_booking(
         d = await _get_driver(db, user)
         if b.driver_id != d.id:
             raise HTTPException(status_code=403, detail="Not your booking")
-    return await _booking_to_response(db, b)
+    elif user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Not your booking")
+    return await _booking_to_response(db, b, include_otp=(user.role == UserRole.CUSTOMER))
 
 
 async def _dismiss_other_driver_alerts(
@@ -2206,6 +2235,26 @@ async def update_booking_status(
     if not b:
         raise HTTPException(status_code=404, detail="Booking not found")
 
+    if user.role == UserRole.CUSTOMER:
+        c = await _get_customer(db, user)
+        if b.customer_id != c.id:
+            raise HTTPException(status_code=403, detail="Not your booking")
+        if body.status != BookingStatus.CANCELLED:
+            raise HTTPException(status_code=403, detail="Customers can only cancel their own bookings")
+    elif user.role == UserRole.DRIVER:
+        d = await _get_driver(db, user)
+        if b.driver_id != d.id:
+            raise HTTPException(status_code=403, detail="Not your booking")
+        if body.status not in {
+            BookingStatus.ARRIVED,
+            BookingStatus.STARTED,
+            BookingStatus.COMPLETED,
+            BookingStatus.CANCELLED,
+        }:
+            raise HTTPException(status_code=403, detail="Drivers cannot set this status")
+    elif user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Not permitted to update this booking")
+
     old_status = b.status
     new_status = body.status
     if new_status not in VALID_TRANSITIONS.get(b.status, set()):
@@ -2657,10 +2706,7 @@ async def update_booking_status(
     if passenger_stopped:
         await manager.publish(passenger_location_service.ADMIN_TOPIC, "customer_location_stopped", {"booking_id": b.id})
 
-    return await _booking_to_response(db, b)
-
-
-# ---------- BRD: CD-17 SOS alert ----------
+    return await _booking_to_response(db, b, include_otp=(user.role == UserRole.CUSTOMER))
 @router.post("/{booking_id}/sos", status_code=201)
 async def trigger_sos(
     booking_id: int,
@@ -2685,17 +2731,25 @@ async def trigger_sos(
     # Anyone party to the booking can trigger — rider or driver.
     cust_q = await db.execute(select(Customer).where(Customer.id == b.customer_id))
     cust = cust_q.scalars().first()
-    is_party = (cust and cust.user_id == user.id) or (
-        b.driver_id and (await db.execute(
-            select(Driver).where(Driver.id == b.driver_id)
-        )).scalars().first().user_id == user.id
-    )
+    drv = None
+    if b.driver_id:
+        drv_q = await db.execute(select(Driver).where(Driver.id == b.driver_id))
+        drv = drv_q.scalars().first()
+    is_party = (cust and cust.user_id == user.id) or (drv and drv.user_id == user.id)
     if not is_party:
         raise HTTPException(status_code=403, detail="Not your booking")
 
-    # Take the most reliable lat/lng we have right now.
-    lat = body.get("lat") or (float(b.pickup_lat) if b.pickup_lat is not None else None)
-    lng = body.get("lng") or (float(b.pickup_lng) if b.pickup_lng is not None else None)
+    # Prefer the caller's live GPS; fall back to driver's last-known position,
+    # then the booking pickup point.
+    raw_lat = body.get("lat")
+    raw_lng = body.get("lng")
+    if raw_lat is not None and raw_lng is not None:
+        lat, lng = raw_lat, raw_lng
+    elif drv and drv.current_lat is not None and drv.current_lng is not None:
+        lat, lng = float(drv.current_lat), float(drv.current_lng)
+    else:
+        lat = float(b.pickup_lat) if b.pickup_lat is not None else None
+        lng = float(b.pickup_lng) if b.pickup_lng is not None else None
 
     alert = EmergencyAlert(
         user_id=user.id,
@@ -3055,7 +3109,18 @@ async def get_booking_messages(
     b = q.scalars().first()
     if not b:
         raise HTTPException(status_code=404, detail="Booking not found")
-        
+
+    if current_user.role == UserRole.CUSTOMER:
+        c = await _get_customer(db, current_user)
+        if b.customer_id != c.id:
+            raise HTTPException(status_code=403, detail="Not your booking")
+    elif current_user.role == UserRole.DRIVER:
+        d = await _get_driver(db, current_user)
+        if b.driver_id != d.id:
+            raise HTTPException(status_code=403, detail="Not your booking")
+    elif current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Not your booking")
+
     mq = await db.execute(
         select(BookingMessage)
         .where(BookingMessage.booking_id == booking_id)

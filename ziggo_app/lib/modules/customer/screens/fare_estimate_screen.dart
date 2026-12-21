@@ -467,6 +467,7 @@ class _FareEstimateScreenState extends State<FareEstimateScreen> with WidgetsBin
             tripType: _tripType,
             isTruckMode: widget.isTruckMode,
             stops: _stops,
+            scheduledTime: _scheduledTime,
           ),
         ),
       );

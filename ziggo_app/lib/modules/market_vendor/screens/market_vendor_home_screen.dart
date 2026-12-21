@@ -288,6 +288,7 @@ class _MarketVendorHomeScreenState extends State<MarketVendorHomeScreen>
         businessType: 'Market stall',
         icon: Icons.storefront_rounded,
         onClose: widget.embedded ? () => Navigator.pop(context) : null,
+        onRefresh: () => context.read<MarketVendorProvider>().loadProfile(),
       );
     }
 

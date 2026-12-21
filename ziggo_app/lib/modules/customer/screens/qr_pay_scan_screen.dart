@@ -137,11 +137,6 @@ class _QrPayScanScreenState extends State<QrPayScanScreen> {
                       'Camera unavailable or permission denied',
                       style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Use the simulator option below to test the payment flow',
-                      style: TextStyle(color: Colors.white38, fontSize: 12),
-                    ),
                   ],
                 ),
               );

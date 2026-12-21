@@ -29,6 +29,7 @@ class CourierConfirmDetailsScreen extends StatefulWidget {
 
 class _CourierConfirmDetailsScreenState extends State<CourierConfirmDetailsScreen> {
   String _payment = 'cash';
+  String _promo = '';
   Map<String, dynamic>? _estimate;
   bool _agreedToTerms = false;
   bool _busy = false;
@@ -56,6 +57,7 @@ class _CourierConfirmDetailsScreenState extends State<CourierConfirmDetailsScree
       isFlash: false,
       isCourier: true,
       packages: widget.packages,
+      promoCode: _promo.isEmpty ? null : _promo,
     );
     if (mounted) {
       setState(() {
@@ -191,6 +193,7 @@ class _CourierConfirmDetailsScreenState extends State<CourierConfirmDetailsScree
       drop: dropPlace.location,
       dropAddress: dropPlace.fullAddress,
       paymentMethod: _payment,
+      promoCode: _promo.isEmpty ? null : _promo,
       isFlash: false,
       isCourier: true,
       receiverName: widget.dropDetails['name'],
@@ -459,11 +462,29 @@ class _CourierConfirmDetailsScreenState extends State<CourierConfirmDetailsScree
                       ListTile(
                         leading: const Icon(Icons.local_offer_rounded, color: AppColors.textPrimary),
                         title: const Text('Promo', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                        subtitle: _promo.isNotEmpty
+                            ? Text(
+                                _promo,
+                                style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.bold),
+                              )
+                            : null,
                         trailing: GestureDetector(
-                          onTap: () {
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const PromotionsSelectionScreen(currentPromo: '')));
+                          onTap: () async {
+                            final chosen = await Navigator.push<String>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => PromotionsSelectionScreen(currentPromo: _promo),
+                              ),
+                            );
+                            if (chosen != null && mounted) {
+                              setState(() => _promo = chosen);
+                              await _recalc();
+                            }
                           },
-                          child: const Text('Add', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800)),
+                          child: Text(
+                            _promo.isEmpty ? 'Add' : 'Change',
+                            style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800),
+                          ),
                         ),
                       ),
                     ],
@@ -494,7 +515,7 @@ class _CourierConfirmDetailsScreenState extends State<CourierConfirmDetailsScree
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 const Text('Discount', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
-                                Text('LKR ${formatAmount((_estimate!['discount'] ?? 0), 2)}', style: const TextStyle(fontSize: 14)),
+                                Text('LKR ${formatAmount((_estimate!['discount_amount'] ?? _estimate!['discount'] ?? 0), 2)}', style: const TextStyle(fontSize: 14)),
                               ],
                             ),
                             const SizedBox(height: 16),
