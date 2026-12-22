@@ -23,7 +23,6 @@ class DriverEarningsScreen extends StatefulWidget {
 }
 
 class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
-  Map<String, dynamic>? _fareCard;
   Map<String, dynamic>? _summary;
   bool _loading = true;
 
@@ -35,14 +34,10 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
 
   Future<void> _load() async {
     try {
-      final results = await Future.wait([
-        ApiClient.instance.dio.get('/driver/earnings-summary'),
-        ApiClient.instance.dio.get('/driver/fare-card'),
-      ]);
+      final resp = await ApiClient.instance.dio.get('/driver/earnings-summary');
       if (!mounted) return;
       setState(() {
-        _summary = Map<String, dynamic>.from(results[0].data);
-        _fareCard = Map<String, dynamic>.from(results[1].data);
+        _summary = Map<String, dynamic>.from(resp.data);
         _loading = false;
       });
     } on DioException {
@@ -614,21 +609,7 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
               )
             else
               _breakdownCard(_summary),
-            if (_fareCard != null) ...[
-              const SizedBox(height: 24),
-              const Text(
-                'FARE CARD',
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                  letterSpacing: 1.4,
-                ),
-              ),
-              const SizedBox(height: 10),
-              _fareCardView(_fareCard!),
-            ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             GestureDetector(
               onTap: () async {
                 final saved = await _showConnectBankDialog();
@@ -954,85 +935,6 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
       child: Text(
         text,
         style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600),
-      ),
-    );
-  }
-
-  Widget _fareCardView(Map<String, dynamic> c) {
-    final driverShare = _d(c, 'driver_share_percent');
-    final platformPct = _d(c, 'platform_fee_percent');
-    final surge = _d(c, 'surge_multiplier');
-    final pickup = _d(c, 'pickup_fee');
-    final boost = _d(c, 'boost');
-    final passDeduct = _d(c, 'passenger_deductible');
-    final example = (c['example'] as Map?)?.cast<String, dynamic>();
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: kDriverCard,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.divider),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(100),
-                ),
-                child: Text(
-                  (c['display_name'] ?? c['service_type'] ?? '')
-                      .toString()
-                      .toUpperCase(),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 11,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                'You keep ${driverShare.toStringAsFixed(1).replaceAll('.0', '')}%',
-                style: const TextStyle(
-                  color: AppColors.success,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          _rateRow('Base fare', 'Rs.${formatAmount(_d(c, 'base_fare'), 2)}'),
-          _rateRow('Per kilometre',
-              'Rs.${formatAmount(_d(c, 'per_km_rate'), 2)}'),
-          _rateRow('Per minute',
-              'Rs.${formatAmount(_d(c, 'per_minute_rate'), 2)}'),
-          _rateRow('Minimum fare',
-              'Rs.${formatAmount(_d(c, 'min_fare'), 2)}'),
-          if (pickup > 0)
-            _rateRow('Pickup fee', 'Rs.${formatAmount(pickup, 2)}'),
-          if (boost > 0)
-            _rateRow('Boost (100% yours)', 'Rs.${formatAmount(boost, 2)}'),
-          if (passDeduct > 0)
-            _rateRow('Passenger deductible',
-                'Rs.${formatAmount(passDeduct, 2)}'),
-          if (surge != 1.0)
-            _rateRow('Surge multiplier', '×${surge.toStringAsFixed(2)}'),
-          const Divider(height: 22, color: AppColors.divider),
-          _rateRow('App usage charge (commission)',
-              '${platformPct.toStringAsFixed(1).replaceAll('.0', '')}%',
-              negative: true),
-          _rateRow('Your share', '${driverShare.toStringAsFixed(1).replaceAll('.0', '')}%',
-              highlight: true),
-
-        ],
       ),
     );
   }
