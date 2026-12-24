@@ -42,49 +42,10 @@ class ClientLogRequest(BaseModel):
     message: str
 
 
-class TestPushRequest(BaseModel):
-    phone: str = "0768049250"
-    title: str = "🚀 Ziggo is Officially LIVE!"
-    body: str = "Sri Lanka's flagship super-app is live. Tap to open Rides, Food, Trucks & Mart now."
-
-
 @router.post("/log")
 async def client_log(req: ClientLogRequest):
     print(f"[client-log] {req.message}")
     return {"ok": True}
-
-
-@router.post("/test-push")
-async def public_test_push(req: TestPushRequest, db: AsyncSession = Depends(get_db)):
-    from ...services import fcm_service
-    fcm_service.init()
-    clean_phone = req.phone.strip().replace(" ", "").replace("-", "")
-    suffix = clean_phone[-9:] if len(clean_phone) >= 9 else clean_phone
-    res = await db.execute(select(User).where(User.phone_number.like(f"%{suffix}%")))
-    users = res.scalars().all()
-    if not users:
-        return {"success": False, "message": f"No user found matching {req.phone}"}
-
-    sent_count = 0
-    for u in users:
-        if u.notification_token:
-            ok = await fcm_service.send_to_user(
-                db,
-                u.id,
-                req.title,
-                req.body,
-                {"event": "launch_test", "type": "launch", "url": "https://ziggo.app"}
-            )
-            if ok:
-                sent_count += 1
-
-    return {
-        "success": True,
-        "phone": req.phone,
-        "sent_count": sent_count,
-        "user_id": users[0].id if users else None,
-        "message": f"Push notification dispatched exclusively to {req.phone}",
-    }
 
 
 @router.post("/estimate")
