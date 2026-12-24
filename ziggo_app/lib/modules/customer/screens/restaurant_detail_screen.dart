@@ -344,7 +344,10 @@ class _RestaurantDetailScreenState extends State<RestaurantDetailScreen> {
     final cuisine = r['cuisine']?.toString();
     final eta = r['eta_minutes'];
     final isOpenNow = r['is_open_now'] == true;
-    final pickupFee = (r['pickup_fee'] as num?)?.toDouble() ?? 70.0;
+    // The delivery price starts at the restaurant's delivery fee, or at its
+    // pickup fee when it has none, and grows with the distance.
+    final ownFee = (r['delivery_fee'] as num?)?.toDouble() ?? 0;
+    final startFee = ownFee > 0 ? ownFee : (r['pickup_fee'] as num?)?.toDouble() ?? 70.0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 42, 16, 0),
@@ -389,7 +392,13 @@ class _RestaurantDetailScreenState extends State<RestaurantDetailScreen> {
               const SizedBox(width: 4),
               Text('Est: $eta mins', style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
               const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('•', style: TextStyle(color: AppColors.textTertiary))),
-              Text('Fee: ${pickupFee.toStringAsFixed(0)}%', style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+              Flexible(
+                child: Text(
+                  'Fee: from ${formatRs(startFee)}',
+                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 20),

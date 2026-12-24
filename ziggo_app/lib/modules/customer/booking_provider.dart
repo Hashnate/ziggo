@@ -688,6 +688,17 @@ class BookingProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Free waiting minutes at a stop and the charge per minute after them, or
+  /// null when the server can't say (signed out, offline, older server).
+  Future<Map<String, dynamic>?> fetchStopPolicy() async {
+    try {
+      final resp = await ApiClient.instance.dio.get('/bookings/stop-policy');
+      return Map<String, dynamic>.from(resp.data as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<Map<String, dynamic>>> fetchCourierTiers() async {
     try {
       final resp = await ApiClient.instance.dio.get('/courier/pricing');

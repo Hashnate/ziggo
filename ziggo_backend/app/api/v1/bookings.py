@@ -588,6 +588,23 @@ async def _get_driver(db: AsyncSession, user: User) -> Driver:
     return d
 
 
+def _stop_wait_policy(ss) -> tuple[int, Decimal]:
+    """Free waiting minutes at a stop, and the charge for each minute after them."""
+    free_minutes = int((ss.multi_stop_free_minutes if ss else 3) or 3)
+    rate = ss.multi_stop_excess_per_minute if (ss and ss.multi_stop_excess_per_minute is not None) else 5
+    return free_minutes, Decimal(str(rate))
+
+
+@router.get("/stop-policy")
+async def get_stop_policy(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    ss = (await db.execute(select(SystemSettings).where(SystemSettings.id == 1))).scalars().first()
+    free_minutes, rate = _stop_wait_policy(ss)
+    return {"free_minutes": free_minutes, "charge_per_minute": float(rate)}
+
+
 @router.post("/estimate", response_model=FareEstimateResponse)
 async def estimate_fare(
     req: FareEstimateRequest,
@@ -890,8 +907,7 @@ async def create_booking(
     # at booking time (so future admin tuning doesn't retroactively re-bill).
     if incoming_stops:
         from ...models import BookingStop
-        free_secs = int((ss.multi_stop_free_minutes if ss else 3) or 3) * 60
-        excess_rate = ss.multi_stop_excess_per_minute if (ss and ss.multi_stop_excess_per_minute is not None) else Decimal("5")
+        free_minutes, excess_rate = _stop_wait_policy(ss)
         for idx, stop in enumerate(incoming_stops, start=1):
             db.add(BookingStop(
                 booking_id=booking.id,
@@ -899,8 +915,8 @@ async def create_booking(
                 lat=Decimal(str(stop.lat)),
                 lng=Decimal(str(stop.lng)),
                 address=stop.address,
-                free_wait_seconds=free_secs,
-                excess_rate_per_minute=Decimal(str(excess_rate)),
+                free_wait_seconds=free_minutes * 60,
+                excess_rate_per_minute=excess_rate,
             ))
         booking.stop_count = len(incoming_stops)
 
@@ -2999,8 +3015,7 @@ async def update_booking_destination(
         await db.execute(BookingStop.__table__.delete().where(BookingStop.booking_id == b.id))
         ss_q = await db.execute(select(SystemSettings).where(SystemSettings.id == 1))
         ss = ss_q.scalars().first()
-        free_secs = int((ss.multi_stop_free_minutes if ss else 3) or 3) * 60
-        excess_rate = ss.multi_stop_excess_per_minute if (ss and ss.multi_stop_excess_per_minute is not None) else Decimal("5")
+        free_minutes, excess_rate = _stop_wait_policy(ss)
         for idx, stop in enumerate(body.stops, start=1):
             db.add(BookingStop(
                 booking_id=b.id,
@@ -3008,8 +3023,8 @@ async def update_booking_destination(
                 lat=Decimal(str(stop.lat)),
                 lng=Decimal(str(stop.lng)),
                 address=stop.address,
-                free_wait_seconds=free_secs,
-                excess_rate_per_minute=Decimal(str(excess_rate)),
+                free_wait_seconds=free_minutes * 60,
+                excess_rate_per_minute=excess_rate,
             ))
         b.stop_count = len(body.stops)
     else:

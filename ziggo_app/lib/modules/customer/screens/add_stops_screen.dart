@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:provider/provider.dart';
 
 import '../../../app/app_colors.dart';
 import '../../../core/map/places.dart';
 import '../../../core/map/place_search_sheet.dart';
 import '../../../core/map/ziggo_map.dart';
 import '../../../core/map/maps_service.dart';
+import '../../../core/utils/amount_format.dart';
+import '../booking_provider.dart';
 import 'customer_shell.dart';
 
 class AddStopsScreen extends StatefulWidget {
@@ -32,6 +35,7 @@ class _AddStopsScreenState extends State<AddStopsScreen> {
   
   List<LatLng> _routePoints = const [];
   bool _calculatingRoute = false;
+  Map<String, dynamic>? _stopPolicy;
 
   @override
   void initState() {
@@ -54,6 +58,23 @@ class _AddStopsScreenState extends State<AddStopsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _recalculateRoute();
     });
+    _loadStopPolicy();
+  }
+
+  Future<void> _loadStopPolicy() async {
+    final policy = await context.read<BookingProvider>().fetchStopPolicy();
+    if (mounted && policy != null) setState(() => _stopPolicy = policy);
+  }
+
+  String get _waitingText {
+    final free = (_stopPolicy?['free_minutes'] as num?)?.toInt();
+    final charge = (_stopPolicy?['charge_per_minute'] as num?)?.toDouble();
+    if (free == null || charge == null) {
+      return 'A short wait at each stop is free. After that, a waiting charge is added for every minute.';
+    }
+    if (charge <= 0) return 'There is no charge for waiting at your stops.';
+    final amount = formatAmount(charge, charge % 1 == 0 ? 0 : 2);
+    return 'Waiting is free for the first $free min at each stop. After that, Rs.$amount is added for every minute.';
   }
 
   List<Place> get _validDestinations => _destinations.whereType<Place>().toList();
@@ -341,7 +362,7 @@ class _AddStopsScreenState extends State<AddStopsScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'You can spend up to 2 min at your stop.* If exceeded, standard waiting charges will be applied',
+                        _waitingText,
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.indigo.shade400,

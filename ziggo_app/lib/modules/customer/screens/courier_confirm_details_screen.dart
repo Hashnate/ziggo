@@ -451,7 +451,7 @@ class _CourierConfirmDetailsScreenState extends State<CourierConfirmDetailsScree
                         title: const Text('Payments', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
                         subtitle: Text(
                           _getPaymentLabel(),
-                          style: const TextStyle(color: AppColors.error, fontSize: 12, fontWeight: FontWeight.bold),
+                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         trailing: GestureDetector(
                           onTap: _showPaymentPicker,

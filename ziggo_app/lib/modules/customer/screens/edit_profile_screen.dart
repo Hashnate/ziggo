@@ -230,6 +230,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final auth = context.watch<AuthProvider>();
     final completeness = auth.completeness;
     final percent = ((completeness?['percent'] as num?)?.toInt() ?? 100).clamp(0, 100);
+    final doneCount = (completeness?['completed'] as List?)?.length ?? 0;
+    final totalCount = doneCount + ((completeness?['missing'] as List?)?.length ?? 0);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -274,7 +276,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        '${completeness?['completed_count'] ?? 8} of ${completeness?['total_count'] ?? 10} complete',
+                        '$doneCount of $totalCount complete',
                         style: const TextStyle(
                           color: AppColors.primary,
                           fontSize: 12,

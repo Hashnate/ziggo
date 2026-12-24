@@ -353,7 +353,9 @@ class _MarketVendorScreenState extends State<MarketVendorScreen> {
     final area = widget.vendor['address']?.toString().trim() ?? '';
     final rating = (widget.vendor['rating'] as num?)?.toDouble() ?? 0;
     final eta = widget.vendor['eta_minutes'];
-    final pickupFee = (widget.vendor['pickup_fee'] as num?)?.toDouble() ?? 70.0;
+    // Without its own delivery fee, a store's price starts at the server's
+    // minimum, which the app doesn't know.
+    final fee = (widget.vendor['delivery_fee'] as num?)?.toDouble() ?? 0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 52, 20, 4),
@@ -421,12 +423,16 @@ class _MarketVendorScreenState extends State<MarketVendorScreen> {
               const Icon(Icons.delivery_dining_rounded,
                   size: 15, color: AppColors.textSecondary),
               const SizedBox(width: 3),
-              Text(
-                'Fee: ${pickupFee.toStringAsFixed(0)}%',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
+              Flexible(
+                child: Text(
+                  fee > 0 ? 'Fee: from Rs.${formatAmount(fee)}' : 'Fee: at checkout',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],

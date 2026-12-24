@@ -113,9 +113,24 @@ class _OrderCard extends StatelessWidget {
       .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
       .join(' ');
 
+  Color _statusColor(String status) {
+    switch (status.toLowerCase()) {
+      case 'delivered':
+        return AppColors.success;
+      case 'cancelled':
+        return AppColors.error;
+      case 'out_for_delivery':
+      case 'shipped':
+        return AppColors.warning;
+      default:
+        return AppColors.primary;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = (order['status'] ?? '').toString();
+    final statusColor = _statusColor(status);
     final amount = (order['final_amount'] as num?)?.toDouble() ?? 0;
     final isActive = !{'delivered', 'cancelled'}.contains(status.toLowerCase());
     final ref = order['order_ref']?.toString() ?? '';
@@ -183,13 +198,13 @@ class _OrderCard extends StatelessWidget {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.primary.withOpacity(0.1),
+                      color: statusColor.withOpacity(0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       _pretty(status),
-                      style: const TextStyle(
-                        color: AppColors.primary,
+                      style: TextStyle(
+                        color: statusColor,
                         fontSize: 11,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 0.3,
