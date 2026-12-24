@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 from app.config import settings
 from app.database import get_db
 from app.services import customer_map_service, maps_service, route_service
+from app.services.driver_status import (
+    is_suspended,
+    is_waiting_review,
+    suspended_clause,
+    waiting_review_clause,
+)
 from app.services.gender_service import (
     apply_nic_gender,
     female_passengers_only,
@@ -141,6 +147,8 @@ templates.env.filters["colombo_dt"] = format_colombo_dt
 templates.env.filters["num"] = format_number
 templates.env.filters["to_colombo"] = to_colombo_dt
 templates.env.globals["gender_from_nic"] = gender_from_nic
+templates.env.globals["is_suspended"] = is_suspended
+templates.env.globals["is_waiting_review"] = is_waiting_review
 
 UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "drivers")
 CATEGORY_UPLOAD_DIR = os.path.join(current_dir, "static", "uploads", "categories")
@@ -756,7 +764,7 @@ async def admin_drivers(
     pending = (
         await db.execute(
             select(func.count(Driver.id)).where(
-                or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False),
+                waiting_review_clause(),
                 is_submitted_driver,
             )
         )
@@ -871,7 +879,10 @@ async def admin_drivers(
             where_clauses.append(Driver.is_approved == True)
             where_clauses.append(is_submitted_driver)
         elif status == "pending":
-            where_clauses.append(or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False))
+            where_clauses.append(waiting_review_clause())
+            where_clauses.append(is_submitted_driver)
+        elif status == "suspended":
+            where_clauses.append(suspended_clause())
             where_clauses.append(is_submitted_driver)
         elif status == "incomplete":
             where_clauses.append(or_(Driver.vehicle_number.is_(None), Driver.vehicle_number == ""))
@@ -996,6 +1007,17 @@ async def _driver_trip_counts(db: AsyncSession) -> tuple[dict[int, int], dict[in
     return rides, deliveries
 
 
+def _driver_status_label(d: Driver) -> str:
+    """The status in the driver export, matching the badge in drivers.html."""
+    if not d.vehicle_number or not d.nic_number:
+        return "Draft / Incomplete Signup"
+    if is_waiting_review(d):
+        return "Pending Review"
+    if is_suspended(d):
+        return "Suspended"
+    return "Online" if d.is_online else "Offline"
+
+
 @router.get("/drivers/export")
 async def admin_drivers_export(
     status: str = "all",
@@ -1043,9 +1065,13 @@ async def admin_drivers_export(
         where_clauses.append(is_submitted_driver)
         filename = "ziggo-drivers-offline.csv"
     elif status == "pending":
-        where_clauses.append(or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False))
+        where_clauses.append(waiting_review_clause())
         where_clauses.append(is_submitted_driver)
         filename = "ziggo-drivers-pending.csv"
+    elif status == "suspended":
+        where_clauses.append(suspended_clause())
+        where_clauses.append(is_submitted_driver)
+        filename = "ziggo-drivers-suspended.csv"
     else:
         # Default: all registered (submitted) drivers, as on the page
         id_number = _driver_id_number_clause(search)
@@ -1121,16 +1147,7 @@ async def admin_drivers_export(
             u = d.user
             comp = calculate_driver_completion(d, u, docs_by_driver.get(d.id, set()))
 
-            if not d.vehicle_number or not d.nic_number:
-                status_label = "Draft / Incomplete Signup"
-            elif not d.is_approved or (d.status and (d.status == DriverStatus.PENDING or d.status.value == "pending")):
-                status_label = "Pending Review"
-            elif d.status and (d.status == DriverStatus.SUSPENDED or d.status.value == "suspended"):
-                status_label = "Suspended"
-            elif d.is_online:
-                status_label = "Online"
-            else:
-                status_label = "Offline"
+            status_label = _driver_status_label(d)
 
             joined_str = u.created_at.strftime("%Y-%m-%d %H:%M") if (u and u.created_at) else ""
 
@@ -1203,17 +1220,7 @@ async def admin_drivers_export(
         u = d.user
         comp = calculate_driver_completion(d, u, docs_by_driver.get(d.id, set()))
 
-        # Human-readable status accurately distinguishing drafts vs verified/pending
-        if not d.vehicle_number or not d.nic_number:
-            status_label = "Draft / Incomplete Signup"
-        elif not d.is_approved or (d.status and (d.status == DriverStatus.PENDING or d.status.value == "pending")):
-            status_label = "Pending Review"
-        elif d.status and (d.status == DriverStatus.SUSPENDED or d.status.value == "suspended"):
-            status_label = "Suspended"
-        elif d.is_online:
-            status_label = "Online"
-        else:
-            status_label = "Offline"
+        status_label = _driver_status_label(d)
 
         joined_str = ""
         if u and u.created_at:
@@ -4052,7 +4059,7 @@ async def admin_flash(
     request: Request,
     page: int = 1,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    admin: User = Depends(current_admin),
 ):
     from datetime import timedelta  # noqa: F401 (kept for parity with dashboard)
 
@@ -4102,20 +4109,23 @@ async def admin_flash(
             )
         )
     ).scalar() or 0
-    revenue = (
-        await db.execute(
-            select(func.coalesce(func.sum(Booking.final_amount), 0)).where(
-                Booking.is_flash == True,  # noqa: E712
-                Booking.status == BookingStatus.COMPLETED,
+    show_totals = can_see_business_totals(admin)
+    revenue = 0
+    if show_totals:
+        revenue = (
+            await db.execute(
+                select(func.coalesce(func.sum(Booking.final_amount), 0)).where(
+                    Booking.is_flash == True,  # noqa: E712
+                    Booking.status == BookingStatus.COMPLETED,
+                )
             )
-        )
-    ).scalar() or 0
+        ).scalar() or 0
 
     stats = {
         "total": int(total),
         "active": active_count,
         "delivered_today": int(delivered_today),
-        "revenue": 0.0,
+        "revenue": float(revenue),
     }
 
     start_idx = (page - 1) * limit + 1 if total > 0 else 0
@@ -4129,6 +4139,7 @@ async def admin_flash(
             "active_page": "flash",
             "orders": orders,
             "stats": stats,
+            "show_totals": show_totals,
             "page": page,
             "total_pages": total_pages,
             "start_idx": start_idx,
@@ -4143,7 +4154,7 @@ async def admin_courier(
     request: Request,
     page: int = 1,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    admin: User = Depends(current_admin),
 ):
     """Island-wide courier (2-3 day, weight-priced) parcel deliveries.
 
@@ -4195,20 +4206,23 @@ async def admin_courier(
             )
         )
     ).scalar() or 0
-    revenue = (
-        await db.execute(
-            select(func.coalesce(func.sum(Booking.final_amount), 0)).where(
-                Booking.is_courier == True,  # noqa: E712
-                Booking.status == BookingStatus.COMPLETED,
+    show_totals = can_see_business_totals(admin)
+    revenue = 0
+    if show_totals:
+        revenue = (
+            await db.execute(
+                select(func.coalesce(func.sum(Booking.final_amount), 0)).where(
+                    Booking.is_courier == True,  # noqa: E712
+                    Booking.status == BookingStatus.COMPLETED,
+                )
             )
-        )
-    ).scalar() or 0
+        ).scalar() or 0
 
     stats = {
         "total": int(total),
         "active": active_count,
         "delivered_today": int(delivered_today),
-        "revenue": 0.0,
+        "revenue": float(revenue),
     }
 
     start_idx = (page - 1) * limit + 1 if total > 0 else 0
@@ -4229,6 +4243,7 @@ async def admin_courier(
             "active_page": "courier",
             "orders": orders,
             "stats": stats,
+            "show_totals": show_totals,
             "page": page,
             "total_pages": total_pages,
             "start_idx": start_idx,
@@ -5486,7 +5501,7 @@ def _vehicles_filter_conditions(status: str = "", category: str = "", search: st
                 )
             )
         elif st == "suspended":
-            conditions.append(Driver.status == DriverStatus.SUSPENDED)
+            conditions.append(suspended_clause())
 
     if category and category.strip():
         conditions.append(DriverVehicle.vehicle_type == category.strip().lower())
@@ -5514,7 +5529,7 @@ def _vehicle_status_label(v: DriverVehicle, drv: Optional[Driver]) -> str:
         return "Verified"
     if v.rejection_reason:
         return "Rejected"
-    if drv and drv.status == DriverStatus.SUSPENDED:
+    if drv and is_suspended(drv):
         return "Suspended"
     return "Pending"
 

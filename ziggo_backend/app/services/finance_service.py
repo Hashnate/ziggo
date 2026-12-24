@@ -7,11 +7,12 @@ enough that this scales fine for the demo.
 Commission model:
   - Rides / parcels    : Booking.platform_fee column (set by fare engine).
                          Driver keeps Booking.driver_earnings.
-  - Food orders        : 20% of FoodOrder.delivery_fee  → platform commission
+  - Food orders        : restaurant's commission_percentage of
+                         (final_amount - delivery_fee) + 20% of delivery_fee
+                         → platform commission
                          80% of FoodOrder.delivery_fee  → rider
-                         (FoodOrder.final_amount - delivery_fee) → restaurant
-  - Market orders      : same split as food — vendor gets items total, rider
-                         gets 80% of delivery_fee, platform keeps the 20%.
+                         the rest → restaurant
+  - Market orders      : same split as food, with the vendor's percentage.
 """
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -1563,6 +1564,7 @@ async def check_and_deactivate_driver(db: AsyncSession, driver_id: int) -> bool:
     """Check driver's outstanding commission against system settings.
     If they exceed the limit, change status to SUSPENDED and turn offline.
     Otherwise, if they were SUSPENDED and are now below the limit, restore status to APPROVED.
+    A driver suspended by staff has is_approved off and stays suspended until staff approve them.
     """
     from app.models import Driver, DriverStatus, SystemSettings
     from app.services.driver_wallet_service import pay_commission
@@ -1595,7 +1597,7 @@ async def check_and_deactivate_driver(db: AsyncSession, driver_id: int) -> bool:
             print(f"[deactivation] Driver {driver_id} suspended. Outstanding: {outstanding}, Limit: {max_limit}")
         return True
     else:
-        if drv.status == DriverStatus.SUSPENDED:
+        if drv.status == DriverStatus.SUSPENDED and drv.is_approved:
             drv.status = DriverStatus.APPROVED
             await db.commit()
             print(f"[reactivation] Driver {driver_id} reactivated. Outstanding: {outstanding}")

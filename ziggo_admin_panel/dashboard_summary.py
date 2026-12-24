@@ -46,6 +46,7 @@ from app.models import (
     WalletTransaction,
 )
 
+from app.services.driver_status import waiting_review_clause
 from app.services.finance_service import _food_split, _market_split
 
 from .food_tracking import ACTIVE as FOOD_ACTIVE, order_stage
@@ -272,7 +273,7 @@ async def _attention(db: AsyncSession, now, show_totals: bool, food_attention: i
          select(func.count(WalletTopupRequest.id)).where(WalletTopupRequest.status == "pending")),
         ("drivers", "Driver applications to review", "/admin/drivers?status=pending", "info",
          select(func.count(Driver.id)).where(
-             or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False),  # noqa: E712
+             waiting_review_clause(),
              Driver.vehicle_number.isnot(None), Driver.vehicle_number != "")),
         ("partners", "Unread partner applications", "/admin/partner-applications", "info",
          select(func.count(PartnerApplication.id)).where(PartnerApplication.is_read == False)),  # noqa: E712

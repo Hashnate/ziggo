@@ -18,6 +18,7 @@ from ...models import (
 )
 from ...schemas import AdminDriverCreateRequest
 from ...services.auth_service import require_role
+from ...services.driver_status import waiting_review_clause
 from ...services.gender_service import apply_nic_gender
 
 router = APIRouter()
@@ -48,7 +49,7 @@ async def admin_stats(
     pending_drivers = (
         await db.execute(
             select(func.count(Driver.id)).where(
-                or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False),
+                waiting_review_clause(),
                 Driver.vehicle_number.isnot(None),
                 Driver.vehicle_number != "",
             )

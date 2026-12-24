@@ -187,7 +187,7 @@
                             <span class="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-rose-50 text-rose-600" title="{{ v.rejection_reason }}">
                                 Rejected
                             </span>
-                            {% elif drv and drv.status.value == 'suspended' %}
+                            {% elif drv and is_suspended(drv) %}
                             <span class="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-rose-50 text-rose-600">
                                 Suspended
                             </span>

@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -20,6 +20,7 @@ from app.models import (
 COLOMBO_TZ = timezone(timedelta(hours=5, minutes=30))
 
 # Reuse the existing admin session helpers so both panels share one login.
+from app.services.driver_status import waiting_review_clause
 from . import routes as adminp
 
 router = APIRouter()
@@ -96,7 +97,7 @@ async def rx_dashboard(
     ) or 0
     pending_drivers = await scalar(
         select(func.count(Driver.id)).where(
-            or_(Driver.status == DriverStatus.PENDING, Driver.is_approved == False),
+            waiting_review_clause(),
             Driver.vehicle_number.isnot(None),
             Driver.vehicle_number != "",
         )

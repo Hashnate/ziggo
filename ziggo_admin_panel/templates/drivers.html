@@ -177,6 +177,7 @@
                     <option value="approved" {% if status == 'approved' %}selected{% endif %}>🔵 Approved</option>
                     <option value="online" {% if status == 'online' %}selected{% endif %}>🟢 Online</option>
                     <option value="offline" {% if status == 'offline' %}selected{% endif %}>⚫ Offline</option>
+                    <option value="suspended" {% if status == 'suspended' %}selected{% endif %}>🔴 Suspended</option>
                     <option value="incomplete" {% if status == 'incomplete' %}selected{% endif %}>⚪ Incomplete / Draft</option>
                 </select>
             </div>
@@ -445,12 +446,12 @@
                             <span class="w-1.5 h-1.5 rounded-full {% if driver.completion_pct >= 50 %}bg-amber-400{% else %}bg-slate-400{% endif %}"></span>
                             Incomplete Signup{% if status != 'incomplete' %} ({{ driver.completion_pct }}%){% endif %}
                         </span>
-                        {% elif not driver.is_approved or driver.status == 'pending' %}
+                        {% elif is_waiting_review(driver) %}
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-orange-100 text-orange-700 rounded-full text-xs font-bold">
                             <span class="w-1.5 h-1.5 rounded-full bg-orange-500"></span>
                             Pending
                         </span>
-                        {% elif driver.status == 'suspended' %}
+                        {% elif is_suspended(driver) %}
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-red-100 text-red-700 rounded-full text-xs font-bold">
                             <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
                             Suspended
