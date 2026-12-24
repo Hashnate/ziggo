@@ -119,7 +119,9 @@ class FareSetting(Base):
     min_fare = Column(DECIMAL(10, 2), default=0)
     platform_fee_percent = Column(DECIMAL(5, 2), default=15)
     surge_multiplier = Column(DECIMAL(3, 2), default=1.00)
+    # Percentage of the driver's distance to the pickup; used only while pickup_fee_rs is empty.
     pickup_fee = Column(DECIMAL(10, 2), default=0.00)
+    pickup_fee_rs = Column(DECIMAL(10, 2), nullable=True)  # fixed rupees per trip
     boost = Column(DECIMAL(10, 2), default=0.00)
     passenger_deductible = Column(DECIMAL(10, 2), default=0.00)
     promo_message = Column(String(255), nullable=True)

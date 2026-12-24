@@ -549,6 +549,15 @@ def _booked_district_fare(b: Booking) -> Optional[tuple]:
     )
 
 
+def _booked_pickup_fee(b: Booking) -> Optional[tuple]:
+    """The pickup fee a booking was priced with, so re-pricing keeps it: (rupees,) for a fixed fee,
+    () for the percentage one, None if the booking has no saved quote."""
+    fb = b.fare_breakdown if isinstance(b.fare_breakdown, dict) else None
+    if fb is None:
+        return None
+    return (float(fb["pickup_fee_rs"]),) if fb.get("pickup_fee_rs") is not None else ()
+
+
 def _booked_custom_zone(b: Booking) -> Optional[dict]:
     """The custom fare zone a booking was priced with, so re-pricing keeps it:
     dict with id, name, rates, exempt_peak_surge, or None if not priced in a custom zone."""
@@ -1769,6 +1778,7 @@ async def accept_booking(
         launch_location_id=b.launch_location_id or 0,
         district_fare=_booked_district_fare(b),
         custom_zone_override=_booked_custom_zone(b),
+        booked_pickup_fee=_booked_pickup_fee(b),
         customer=None, # Not modifying loyalty here
         redeem_points=int(b.redeem_points) if b.redeem_points else 0,
         stops=stops_list,
@@ -2309,6 +2319,7 @@ async def update_booking_status(
                 launch_location_id=b.launch_location_id or 0,
                 district_fare=_booked_district_fare(b),
                 custom_zone_override=_booked_custom_zone(b),
+                booked_pickup_fee=_booked_pickup_fee(b),
                 customer=customer,
                 redeem_points=int(b.redeem_points) if b.redeem_points else 0,
                 stops=stops_list,
@@ -2955,6 +2966,7 @@ async def update_booking_destination(
         launch_location_id=b.launch_location_id or 0,
         district_fare=_booked_district_fare(b),
         custom_zone_override=_booked_custom_zone(b),
+        booked_pickup_fee=_booked_pickup_fee(b),
         customer=c,
         redeem_points=int(b.redeem_points) if b.redeem_points else 0,
         stops=[s.model_dump() for s in (body.stops or [])],

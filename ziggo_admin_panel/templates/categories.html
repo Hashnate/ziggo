@@ -153,7 +153,8 @@
                                         "min_fare": (c.min_fare|float) if c.min_fare is not none else 0,
                                         "platform_fee_percent": (c.platform_fee_percent|float) if c.platform_fee_percent is not none else 15,
                                         "surge_multiplier": (c.surge_multiplier|float) if c.surge_multiplier is not none else 1,
-                                        "pickup_fee": (c.pickup_fee|float) if c.pickup_fee is not none else 0,
+                                        "pickup_fee_rs": (c.pickup_fee_rs|float) if c.pickup_fee_rs is not none else "",
+                                        "pickup_fee_pct": (c.pickup_fee|float) if c.pickup_fee is not none else 0,
                                         "boost": (c.boost|float) if c.boost is not none else 0,
                                         "passenger_deductible": (c.passenger_deductible|float) if c.passenger_deductible is not none else 0,
                                         "search_radius_km": c.search_radius_km or "",
@@ -377,8 +378,9 @@
                         <input type="number" step="0.01" min="0.1" name="surge_multiplier" id="catSurge" value="1.0" required class="w-full p-3 border border-ziggo-line rounded-xl outline-none focus:border-ziggo">
                     </div>
                     <div>
-                        <label class="block text-xs font-black text-ziggo-muted mb-1 uppercase tracking-wider">Pickup fee (%)</label>
-                        <input type="number" step="0.01" min="0" max="100" name="pickup_fee" id="catPickupFee" value="0" required class="w-full p-3 border border-ziggo-line rounded-xl outline-none focus:border-ziggo">
+                        <label class="block text-xs font-black text-ziggo-muted mb-1 uppercase tracking-wider">Pickup fee (Rs)</label>
+                        <input type="number" step="0.01" min="0" name="pickup_fee_rs" id="catPickupFee" value="0" required class="w-full p-3 border border-ziggo-line rounded-xl outline-none focus:border-ziggo">
+                        <p id="catPickupFeeNote" class="text-[11px] text-ziggo-muted mt-1"></p>
                     </div>
                     <div>
                         <label class="block text-xs font-black text-ziggo-muted mb-1 uppercase tracking-wider">Boost (Rs)</label>
@@ -412,7 +414,7 @@ function togglePricingVisibility() {
                 input.removeAttribute('required');
             } else {
                 if (input.id !== 'catRentalRate') {
-                    input.setAttribute('required', 'required');
+                    input.required = !input.dataset.optional;
                 }
             }
         });
@@ -469,7 +471,7 @@ function openCreateModal() {
     document.getElementById('catMin').value = 0;
     document.getElementById('catFee').value = 15;
     document.getElementById('catSurge').value = 1.0;
-    document.getElementById('catPickupFee').value = 0;
+    setPickupFee(0, 0);
     document.getElementById('catBoost').value = 0;
     document.getElementById('catPassengerDeductible').value = 0;
     document.getElementById('catRentalRate').value = '';
@@ -486,6 +488,18 @@ function openCreateModal() {
     clearPresetSelection();
     togglePricingVisibility();
     showModal();
+}
+
+// Until a rupee amount is saved, the vehicle type keeps its older percentage.
+function setPickupFee(rs, pct) {
+    const input = document.getElementById('catPickupFee');
+    const notSet = rs === '';
+    input.value = rs;
+    input.dataset.optional = notSet ? '1' : '';
+    input.placeholder = notSet ? 'Enter an amount' : '';
+    document.getElementById('catPickupFeeNote').innerText = notSet
+        ? 'No amount yet, so it is still ' + pct + '% of the per km charge to reach the pickup. Enter an amount to change it.'
+        : 'Added once to every ride and Flash parcel.';
 }
 
 function openEditModal(c) {
@@ -506,7 +520,7 @@ function openEditModal(c) {
     document.getElementById('catMin').value = c.min_fare;
     document.getElementById('catFee').value = c.platform_fee_percent;
     document.getElementById('catSurge').value = c.surge_multiplier;
-    document.getElementById('catPickupFee').value = c.pickup_fee || 0;
+    setPickupFee(c.pickup_fee_rs, c.pickup_fee_pct);
     document.getElementById('catBoost').value = c.boost || 0;
     document.getElementById('catPassengerDeductible').value = c.passenger_deductible || 0;
     document.getElementById('catRentalRate').value = c.rental_hourly_rate || '';

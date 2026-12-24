@@ -4329,7 +4329,7 @@ async def admin_fare_settings_update(
     min_fare: float = Form(...),
     platform_fee_percent: float = Form(...),
     surge_multiplier: float = Form(...),
-    pickup_fee: float = Form(0),
+    pickup_fee_rs: float | None = Form(None),
     boost: float = Form(0),
     passenger_deductible: float = Form(0),
     db: AsyncSession = Depends(get_db),
@@ -4347,7 +4347,8 @@ async def admin_fare_settings_update(
         f.min_fare = Decimal(str(min_fare))
         f.platform_fee_percent = Decimal(str(platform_fee_percent))
         f.surge_multiplier = Decimal(str(surge_multiplier))
-        f.pickup_fee = Decimal(str(pickup_fee))
+        if pickup_fee_rs is not None:
+            f.pickup_fee_rs = Decimal(str(pickup_fee_rs))
         f.boost = Decimal(str(boost))
         f.passenger_deductible = Decimal(str(passenger_deductible))
         await db.commit()
@@ -5238,7 +5239,7 @@ async def admin_categories_new(
     min_fare: float = Form(0),
     platform_fee_percent: float = Form(15),
     surge_multiplier: float = Form(1.0),
-    pickup_fee: float = Form(0),
+    pickup_fee_rs: float = Form(0),
     boost: float = Form(0),
     passenger_deductible: float = Form(0),
     promo_message: str = Form(""),
@@ -5290,7 +5291,7 @@ async def admin_categories_new(
             min_fare=Decimal(str(min_fare)),
             platform_fee_percent=Decimal(str(platform_fee_percent)),
             surge_multiplier=Decimal(str(surge_multiplier)),
-            pickup_fee=Decimal(str(pickup_fee)),
+            pickup_fee_rs=Decimal(str(pickup_fee_rs)),
             boost=Decimal(str(boost)),
             passenger_deductible=Decimal(str(passenger_deductible)),
             search_radius_km=search_radius_km,
@@ -5314,7 +5315,7 @@ async def admin_categories_edit(
     min_fare: float = Form(0),
     platform_fee_percent: float = Form(15),
     surge_multiplier: float = Form(1.0),
-    pickup_fee: float = Form(0),
+    pickup_fee_rs: float | None = Form(None),
     boost: float = Form(0),
     passenger_deductible: float = Form(0),
     promo_message: str = Form(""),
@@ -5327,6 +5328,7 @@ async def admin_categories_edit(
     image: UploadFile | None = File(None),
     preset_icon: str | None = Form(None),
     next: str = Form(""),
+    form: str = Form(""),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(current_admin),
 ):
@@ -5340,22 +5342,25 @@ async def admin_categories_edit(
     f.display_name = display_name.strip() or f.service_type.title()
     f.capacity = int(capacity or 0)
     f.description = description.strip() or None
-    f.promo_message = promo_message.strip() or None
-    f.discount_percentage = Decimal(str(discount_percentage))
     f.is_active = (is_active == "on")
-    f.is_truck = (is_truck == "on")
-    f.is_delivery = (is_delivery == "on")
     f.base_fare = Decimal(str(base_fare))
     f.per_km_rate = Decimal(str(per_km_rate))
     f.per_minute_rate = Decimal(str(per_minute_rate))
     f.min_fare = Decimal(str(min_fare))
     f.platform_fee_percent = Decimal(str(platform_fee_percent))
     f.surge_multiplier = Decimal(str(surge_multiplier))
-    f.pickup_fee = Decimal(str(pickup_fee))
-    f.boost = Decimal(str(boost))
-    f.passenger_deductible = Decimal(str(passenger_deductible))
-    f.search_radius_km = search_radius_km
-    f.rental_hourly_rate = Decimal(str(rental_hourly_rate)) if rental_hourly_rate is not None else None
+    # The Services form has only some of the fields; what it doesn't show must stay as it is.
+    if form != "services":
+        f.promo_message = promo_message.strip() or None
+        f.discount_percentage = Decimal(str(discount_percentage))
+        f.is_truck = (is_truck == "on")
+        f.is_delivery = (is_delivery == "on")
+        if pickup_fee_rs is not None:
+            f.pickup_fee_rs = Decimal(str(pickup_fee_rs))
+        f.boost = Decimal(str(boost))
+        f.passenger_deductible = Decimal(str(passenger_deductible))
+        f.search_radius_km = search_radius_km
+        f.rental_hourly_rate = Decimal(str(rental_hourly_rate)) if rental_hourly_rate is not None else None
 
     if preset_icon:
         f.image_url = preset_icon

@@ -394,8 +394,10 @@ def _courier_fare(rules: _Rules, setting, pickup_lat, pickup_lng, drop_lat, drop
 def _standard_fare(rules: _Rules, service_type: str, setting, route, pickup_distance_km: float,
                    zone_surcharge: float, is_flash: bool, parcel_weight_kg, trip_type: str,
                    pickup_lat: Optional[float] = None, pickup_lng: Optional[float] = None,
-                   drop_lat: Optional[float] = None, drop_lng: Optional[float] = None) -> dict:
-    """Rides and flash parcels."""
+                   drop_lat: Optional[float] = None, drop_lng: Optional[float] = None,
+                   booked_pickup_fee: Optional[tuple] = None) -> dict:
+    """Rides and flash parcels. `booked_pickup_fee` is for re-pricing a booking: (rupees,) if it was
+    booked with a fixed pickup fee, () if with the percentage one."""
     clean_stops, distance_km, duration_min = route
     if setting:
         base = float(setting.base_fare or 0)
@@ -457,10 +459,17 @@ def _standard_fare(rules: _Rules, service_type: str, setting, route, pickup_dist
 
     platform_pct, normal_pct = _commission_pct(rules, setting)
 
-    # Pickup fee: a percentage of the per-km charge for the driver's distance to the pickup
-    effective_pickup_per_km = zone_per_km if (zone_per_km is not None and zone_per_km > 0) else regular_per_km
-    base_pickup_fee = pickup_distance_km * effective_pickup_per_km
-    pickup_fee_val = base_pickup_fee * (pickup_fee_pct / 100.0)
+    # Pickup fee: fixed rupees per trip once staff have entered an amount for the vehicle type; until
+    # then a percentage of the per-km charge for the driver's distance to the pickup.
+    if booked_pickup_fee is not None:
+        fixed_pickup_fee = booked_pickup_fee[0] if booked_pickup_fee else None
+    else:
+        fixed_pickup_fee = float(setting.pickup_fee_rs) if setting and setting.pickup_fee_rs is not None else None
+    pickup_fee_val = 0.0
+    if fixed_pickup_fee is None:
+        effective_pickup_per_km = zone_per_km if (zone_per_km is not None and zone_per_km > 0) else regular_per_km
+        base_pickup_fee = pickup_distance_km * effective_pickup_per_km
+        pickup_fee_val = base_pickup_fee * (pickup_fee_pct / 100.0)
 
     if rules.system_surge is not None:
         surge = rules.system_surge
@@ -533,6 +542,12 @@ def _standard_fare(rules: _Rules, service_type: str, setting, route, pickup_dist
         inside_distance_km = round(inside_distance_km * 2, 2)
         outside_distance_km = round(outside_distance_km * 2, 2)
 
+    # Added after the return-trip multiplier: the driver comes to the pickup once.
+    if fixed_pickup_fee is not None:
+        pickup_fee_val = fixed_pickup_fee
+        fare_val += pickup_fee_val
+        fare_val_original += pickup_fee_val
+
     discount = 0.0
     discount_original = 0.0
     discount, promo_applied, promo_message = _apply_promo(rules, fare_val, service_type)
@@ -577,6 +592,8 @@ def _standard_fare(rules: _Rules, service_type: str, setting, route, pickup_dist
         "app_usage_charges": round(app_usage_charges, 2),
         "deductions": round(deductions, 2),
     }
+    if fixed_pickup_fee is not None:
+        result["pickup_fee_rs"] = round(fixed_pickup_fee, 2)
     if district_base is not None:
         result["district"] = rules.district
         result["district_base_fare"] = round(district_base, 2)
@@ -628,6 +645,8 @@ async def calculate_fare(
     district_fare: Optional[tuple] = None,
     # Re-pricing a booking: the custom fare zone it was booked with, see _load_rules.
     custom_zone_override: Optional[dict] = None,
+    # Re-pricing a booking: the pickup fee it was booked with, see _standard_fare.
+    booked_pickup_fee: Optional[tuple] = None,
 ) -> dict:
     rules = await _load_rules(
         db, [service_type, "courier"], promo,
@@ -699,7 +718,8 @@ async def calculate_fare(
     fare_dict = {
         **_standard_fare(rules, service_type, setting, route, pickup_distance_km,
                          _zone_surcharge(rules, pickup_lat, pickup_lng), is_flash, parcel_weight_kg, trip_type,
-                         pickup_lat=pickup_lat, pickup_lng=pickup_lng, drop_lat=drop_lat, drop_lng=drop_lng),
+                         pickup_lat=pickup_lat, pickup_lng=pickup_lng, drop_lat=drop_lat, drop_lng=drop_lng,
+                         booked_pickup_fee=booked_pickup_fee),
         **route_keys,
     }
     return await _enrich_with_loyalty(db, fare_dict, customer, redeem_points)

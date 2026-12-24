@@ -81,6 +81,7 @@ PENDING_COLUMNS: Iterable[tuple[str, str, str]] = (
     ("fare_settings", "search_radius_km", "INTEGER"),
     ("fare_settings", "discount_percentage", "DECIMAL(5, 2) DEFAULT 0"),
     ("fare_settings", "promo_message", "VARCHAR(255)"),
+    ("fare_settings", "pickup_fee_rs", "DECIMAL(10, 2)"),
     ("fare_settings", "is_truck", "BOOLEAN NOT NULL DEFAULT 0"),
     ("fare_settings", "is_delivery", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("drivers", "driver_type", "VARCHAR(20) NOT NULL DEFAULT 'ride'"),

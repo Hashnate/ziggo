@@ -279,7 +279,7 @@ async def get_my_fare_card(
         min_fare = float(fs.min_fare or 0)
         platform_pct = float(fs.platform_fee_percent or 15)
         surge = float(fs.surge_multiplier or 1)
-        pickup_fee = float(fs.pickup_fee or 0)
+        pickup_fee = float(fs.pickup_fee_rs or 0)
         boost = float(fs.boost or 0)
         passenger_deductible = float(fs.passenger_deductible or 0)
         display_name = fs.display_name or service_type
@@ -292,8 +292,8 @@ async def get_my_fare_card(
 
     # Worked example — a typical 5 km / 15 min trip.
     ex_km, ex_min = 5.0, 15.0
-    raw = (base + pickup_fee + per_km * ex_km + per_min * ex_min) * surge
-    fare = max(raw, min_fare) + boost
+    raw = (base + per_km * ex_km + per_min * ex_min) * surge
+    fare = max(raw, min_fare) + boost + pickup_fee
     gross = fare + passenger_deductible
     platform_fee = round(gross * (platform_pct / 100.0), 2)
     driver_earnings = round(gross - platform_fee, 2)
