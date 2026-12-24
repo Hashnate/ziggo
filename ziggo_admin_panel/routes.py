@@ -11917,25 +11917,46 @@ async def admin_driver_wallet_credit_cancel(
 
 
 
+def _spend_period(start: str, end: str):
+    """The From and To days; a blank or invalid one is no limit, and a pair
+    entered the wrong way round is swapped."""
+    def day(value: str):
+        try:
+            return datetime.strptime((value or "").strip(), "%Y-%m-%d").date()
+        except ValueError:
+            return None
+
+    first, last = day(start), day(end)
+    if first and last and first > last:
+        first, last = last, first
+    return first, last
+
+
 @router.get("/finance/customers", response_class=HTMLResponse)
 async def admin_finance_customers(
     request: Request,
     page: int = 1,
+    q: str = "",
+    start: str = "",
+    end: str = "",
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    _: User = Depends(require_superadmin_or_admin),
 ):
-    rows = await fin.customer_finance_table(db)
-    for r in rows:
-        r["wallet_balance"] = 0.0
-        r["total_spend"] = 0.0
-        r["ride_spend"] = 0.0
-        r["flash_spend"] = 0.0
-        r["food_spend"] = 0.0
-        r["market_spend"] = 0.0
+    q = q.strip()
+    first, last = _spend_period(start, end)
+    rows = fin.filter_customers(await fin.customer_finance_table(db, first, last), q)
+    summary = {k: sum(r[k] for r in rows) for k in (
+        "total_spend", "ride_spend", "flash_spend", "food_spend", "market_spend", "wallet_balance",
+        "rides", "flash", "food_orders", "market_orders",
+    )}
     limit = 50
-    offset = (page - 1) * limit
     total = len(rows)
     total_pages = (total + limit - 1) // limit
+    page = max(1, min(page, total_pages or 1))
+    offset = (page - 1) * limit
+    filters = {k: v for k, v in (
+        ("q", q), ("start", first.isoformat() if first else ""), ("end", last.isoformat() if last else ""),
+    ) if v}
     paginated_rows = rows[offset:offset+limit]
 
     start_idx = (page - 1) * limit + 1 if total > 0 else 0
@@ -11951,10 +11972,89 @@ async def admin_finance_customers(
             "page": page,
             "total_pages": total_pages,
             "total_customers": total,
+            "summary": summary,
+            "q": q,
+            "start": filters.get("start", ""),
+            "end": filters.get("end", ""),
+            "query": urllib.parse.urlencode(filters),
             "start_idx": start_idx,
             "end_idx": end_idx,
             "page_range": page_range,
         },
+    )
+
+
+@router.get("/finance/customers/export/excel")
+async def admin_finance_customers_export_excel(
+    q: str = "",
+    start: str = "",
+    end: str = "",
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_superadmin_or_admin),
+):
+    """The Customer spend list as an Excel file, with the page's search and dates."""
+    import io
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    q = q.strip()
+    first, last = _spend_period(start, end)
+    rows = fin.filter_customers(await fin.customer_finance_table(db, first, last), q)
+
+    if first or last:
+        period = f"{first:%d %b %Y}" if first else "the beginning"
+        period += f" to {last:%d %b %Y}" if last else " to today"
+    else:
+        period = "All time"
+    now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+    columns = [
+        ("Customer", "name", 28), ("Mobile Number", "phone", 18), ("Total Spend (Rs.)", "total_spend", 18),
+        ("Rides", "rides", 9), ("Ride Spend (Rs.)", "ride_spend", 17),
+        ("Flash", "flash", 9), ("Flash Spend (Rs.)", "flash_spend", 17),
+        ("Food Orders", "food_orders", 13), ("Food Spend (Rs.)", "food_spend", 17),
+        ("Market Orders", "market_orders", 14), ("Market Spend (Rs.)", "market_spend", 18),
+        ("Wallet Balance Now (Rs.)", "wallet_balance", 23),
+    ]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Customer Spend"
+
+    def put(row: int, col: int, value):
+        cell = ws.cell(row=row, column=col, value=value)
+        if isinstance(value, str):
+            # Customers type their own names: one starting with "=" must stay text.
+            cell.data_type = "s"
+        elif isinstance(value, float):
+            cell.number_format = "#,##0.00"
+        return cell
+
+    put(1, 1, "Ziggo customer spend").font = Font(bold=True, size=14, color="1E3A8A")
+    put(2, 1, f"Period: {period}" + (f"  |  Search: {q}" if q else "")
+        + f"  |  Customers: {len(rows)}  |  Generated: {now:%d %b %Y %I:%M %p}")
+    for col, (title, _key, width) in enumerate(columns, start=1):
+        cell = put(4, col, title)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1E3A8A")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.column_dimensions[get_column_letter(col)].width = width
+    for n, r in enumerate(rows, start=5):
+        for col, (_title, key, _width) in enumerate(columns, start=1):
+            put(n, col, r[key] if r[key] is not None else "")
+    total_row = len(rows) + 5
+    put(total_row, 1, "Total").font = Font(bold=True)
+    for col, (_title, key, _width) in enumerate(columns[2:], start=3):
+        put(total_row, col, round(sum(r[key] for r in rows), 2)).font = Font(bold=True)
+    ws.freeze_panes = "A5"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="customer_spend_{now:%Y%m%d_%H%M}.xlsx"'},
     )
 
 
@@ -11963,22 +12063,11 @@ async def admin_finance_customer_detail(
     customer_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    _: User = Depends(require_superadmin_or_admin),
 ):
     data = await fin.customer_finance_detail(db, customer_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Customer not found")
-    if "customer" in data:
-        data["customer"]["wallet_balance"] = 0.0
-    if "wallet_transactions" in data:
-        for t in data["wallet_transactions"]:
-            t["amount"] = 0.0
-            t["balance_after"] = 0.0
-    if "orders" in data:
-        for o in data["orders"]:
-            o["amount"] = 0.0
-    if "totals" in data:
-        data["totals"]["total_spend"] = 0.0
     return templates.TemplateResponse(
         request, "finance_customer_detail.html",
         {"request": request, "active_page": "finance", "data": data},
@@ -11990,13 +12079,9 @@ async def admin_finance_restaurants(
     request: Request,
     page: int = 1,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    _: User = Depends(require_superadmin_or_admin),
 ):
     rows = await fin.restaurant_finance_table(db)
-    for r in rows:
-        r["items_revenue"] = 0.0
-        r["delivery_fees_collected"] = 0.0
-        r["platform_commission"] = 0.0
     limit = 50
     offset = (page - 1) * limit
     total = len(rows)
@@ -12028,22 +12113,11 @@ async def admin_finance_restaurant_detail(
     restaurant_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    _: User = Depends(require_superadmin_or_admin),
 ):
     data = await fin.restaurant_finance_detail(db, restaurant_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    if "totals" in data:
-        data["totals"]["items_revenue"] = 0.0
-        data["totals"]["delivery_fees_collected"] = 0.0
-        data["totals"]["platform_commission"] = 0.0
-    if "orders" in data:
-        for o in data["orders"]:
-            o["items_total"] = 0.0
-            o["delivery_fee"] = 0.0
-            o["platform_cut"] = 0.0
-            o["vendor_net"] = 0.0
-            o["customer_paid"] = 0.0
     return templates.TemplateResponse(
         request, "finance_restaurant_detail.html",
         {"request": request, "active_page": "finance", "data": data},
@@ -12055,13 +12129,9 @@ async def admin_finance_market(
     request: Request,
     page: int = 1,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    _: User = Depends(require_superadmin_or_admin),
 ):
     rows = await fin.vendor_finance_table(db)
-    for r in rows:
-        r["items_revenue"] = 0.0
-        r["delivery_fees_collected"] = 0.0
-        r["platform_commission"] = 0.0
     limit = 50
     offset = (page - 1) * limit
     total = len(rows)
@@ -12093,22 +12163,11 @@ async def admin_finance_vendor_detail(
     vendor_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(current_admin),
+    _: User = Depends(require_superadmin_or_admin),
 ):
     data = await fin.vendor_finance_detail(db, vendor_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
-    if "totals" in data:
-        data["totals"]["items_revenue"] = 0.0
-        data["totals"]["delivery_fees_collected"] = 0.0
-        data["totals"]["platform_commission"] = 0.0
-    if "orders" in data:
-        for o in data["orders"]:
-            o["items_total"] = 0.0
-            o["delivery_fee"] = 0.0
-            o["platform_cut"] = 0.0
-            o["vendor_net"] = 0.0
-            o["customer_paid"] = 0.0
     return templates.TemplateResponse(
         request, "finance_vendor_detail.html",
         {"request": request, "active_page": "finance", "data": data},

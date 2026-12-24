@@ -10,9 +10,42 @@
         <div class="p-6 border-b border-gray-100 flex items-baseline justify-between">
             <div>
                 <h3 class="font-black text-ziggo">Customer spend & wallet</h3>
-                <p class="text-xs text-gray-400 mt-1">Sum of completed/delivered orders across all services.</p>
+                <p class="text-xs text-gray-400 mt-1">Sum of completed/delivered orders across all services.{% if start or end %} Only customers with an order finished in these dates. Wallet is the balance now.{% endif %}</p>
             </div>
-            <p class="text-sm font-bold text-gray-500">{{ total_customers|num }} customers</p>
+            <div class="flex items-center gap-3 shrink-0">
+                <p class="text-sm font-bold text-gray-500">{{ total_customers|num }} customers</p>
+                <a href="/admin/finance/customers/export/excel{% if query %}?{{ query }}{% endif %}"
+                   class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-black transition shadow-sm"
+                   title="Download this list as Excel">
+                    <i class="fas fa-file-excel"></i> Export Excel
+                </a>
+            </div>
+        </div>
+        <form method="get" action="/admin/finance/customers" class="px-6 py-4 border-b border-gray-100 flex flex-wrap items-end gap-3">
+            <label class="flex-1 min-w-[220px] max-w-md text-xs font-bold text-gray-500">Name or mobile number
+                <input type="text" name="q" value="{{ q }}" placeholder="Search by name or mobile…" autocomplete="off"
+                       class="mt-1 block w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-sm font-normal text-gray-800">
+            </label>
+            <label class="text-xs font-bold text-gray-500">From
+                <input type="date" name="start" value="{{ start }}"
+                       class="mt-1 block px-3 py-2 rounded-xl border border-gray-200 bg-white text-sm font-normal text-gray-800">
+            </label>
+            <label class="text-xs font-bold text-gray-500">To
+                <input type="date" name="end" value="{{ end }}"
+                       class="mt-1 block px-3 py-2 rounded-xl border border-gray-200 bg-white text-sm font-normal text-gray-800">
+            </label>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-ziggo text-white text-xs font-black transition shadow-sm">Search</button>
+            {% if query %}
+            <a href="/admin/finance/customers" class="px-3 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-500 hover:bg-gray-50 transition">Clear</a>
+            {% endif %}
+        </form>
+        <div class="px-6 py-4 border-b border-gray-100 flex flex-wrap gap-x-8 gap-y-2 text-sm text-gray-500">
+            <p>Total spend <span class="font-black text-ziggo">Rs.{{ "{:,.0f}".format(summary.total_spend) }}</span></p>
+            <p>Rides <span class="font-bold text-gray-800">Rs.{{ "{:,.0f}".format(summary.ride_spend) }}</span></p>
+            <p>Flash <span class="font-bold text-gray-800">Rs.{{ "{:,.0f}".format(summary.flash_spend) }}</span></p>
+            <p>Food <span class="font-bold text-gray-800">Rs.{{ "{:,.0f}".format(summary.food_spend) }}</span></p>
+            <p>Market <span class="font-bold text-gray-800">Rs.{{ "{:,.0f}".format(summary.market_spend) }}</span></p>
+            <p>Wallets now <span class="font-bold text-gray-800">Rs.{{ "{:,.0f}".format(summary.wallet_balance) }}</span></p>
         </div>
         <div class="overflow-x-auto">
         <table class="w-full text-sm">
@@ -46,7 +79,7 @@
                 </tr>
                 {% endfor %}
                 {% if not rows %}
-                <tr><td colspan="7" class="p-10 text-center text-gray-400 text-sm font-bold">No customers yet.</td></tr>
+                <tr><td colspan="7" class="p-10 text-center text-gray-400 text-sm font-bold">{% if query %}No customers match this search.{% else %}No customers yet.{% endif %}</td></tr>
                 {% endif %}
             </tbody>
         </table>
@@ -62,7 +95,7 @@
             </p>
             <div class="flex items-center gap-1.5">
                 {% if page > 1 %}
-                    <a href="/admin/finance/customers?page={{ page - 1 }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
+                    <a href="/admin/finance/customers?page={{ page - 1 }}{% if query %}&{{ query }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Previous</a>
                 {% else %}
                     <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Previous</span>
                 {% endif %}
@@ -71,20 +104,18 @@
                     {% if p == page %}
                         <span class="px-3 py-1.5 rounded-lg bg-ziggo text-white text-xs font-black">{{ p }}</span>
                     {% else %}
-                        <a href="/admin/finance/customers?page={{ p }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
+                        <a href="/admin/finance/customers?page={{ p }}{% if query %}&{{ query }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">{{ p }}</a>
                     {% endif %}
                 {% endfor %}
 
                 {% if page < total_pages %}
-                    <a href="/admin/finance/customers?page={{ page + 1 }}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
+                    <a href="/admin/finance/customers?page={{ page + 1 }}{% if query %}&{{ query }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 text-xs font-bold transition">Next</a>
                 {% else %}
                     <span class="px-3 py-1.5 rounded-lg border border-gray-100 bg-gray-50 text-gray-400 text-xs font-bold cursor-not-allowed">Next</span>
                 {% endif %}
             </div>
         </div>
         {% endif %}
-    </div>
-</div>
     </div>
 </div>
 {% endblock %}

@@ -14,7 +14,7 @@ Commission model:
                          gets 80% of delivery_fee, platform keeps the 20%.
 """
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -711,7 +711,44 @@ async def driver_finance_detail(db: AsyncSession, driver_id: int) -> Optional[di
 # ---------------------------------------------------------------------------
 
 
-async def customer_finance_table(db: AsyncSession) -> list[dict]:
+def _phone_key(value: str) -> str:
+    """Digits without the 0 or 94 in front, so 077..., +9477... and 77... match."""
+    digits = re.sub(r"\D", "", value or "")
+    if digits.startswith("94") and len(digits) > 9:
+        digits = digits[2:]
+    return digits.lstrip("0")
+
+
+def filter_customers(rows: list[dict], q: str) -> list[dict]:
+    """Rows whose name or phone number contains the search text."""
+    text = " ".join((q or "").lower().split())
+    if not text:
+        return rows
+    phone = _phone_key(text) if re.fullmatch(r"[\d\s+()-]+", text) else ""
+    return [
+        r for r in rows
+        if text in " ".join((r["name"] or "").lower().split())
+        or (phone and phone in _phone_key(r["phone"]))
+    ]
+
+
+async def customer_finance_table(
+    db: AsyncSession, start: Optional[date] = None, end: Optional[date] = None,
+) -> list[dict]:
+    """Every customer with what they spent. With `start` or `end` (Sri Lanka
+    days, inclusive) only orders finished in that period count, and customers
+    without one are left out. The wallet is always today's balance."""
+    def in_period(*times) -> bool:
+        if start is None and end is None:
+            return True
+        at = next((t for t in times if t), None)
+        if at is None:
+            return False
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        day = at.astimezone(_LK).date()
+        return (start is None or day >= start) and (end is None or day <= end)
+
     cq = await db.execute(select(Customer))
     customers = cq.scalars().all()
     if not customers:
@@ -724,7 +761,7 @@ async def customer_finance_table(db: AsyncSession) -> list[dict]:
     bookings = bq.scalars().all()
     by_cust_b: dict[int, list[Booking]] = {}
     for b in bookings:
-        if b.customer_id is None:
+        if b.customer_id is None or not in_period(b.completed_at, b.booked_at):
             continue
         by_cust_b.setdefault(b.customer_id, []).append(b)
 
@@ -732,7 +769,7 @@ async def customer_finance_table(db: AsyncSession) -> list[dict]:
     foods = fq.scalars().all()
     by_cust_f: dict[int, list[FoodOrder]] = {}
     for o in foods:
-        if o.customer_id is None:
+        if o.customer_id is None or not in_period(o.delivered_at, o.created_at):
             continue
         by_cust_f.setdefault(o.customer_id, []).append(o)
 
@@ -740,7 +777,7 @@ async def customer_finance_table(db: AsyncSession) -> list[dict]:
     markets = mq.scalars().all()
     by_cust_m: dict[int, list[MarketOrder]] = {}
     for o in markets:
-        if o.customer_id is None:
+        if o.customer_id is None or not in_period(o.delivered_at, o.created_at):
             continue
         by_cust_m.setdefault(o.customer_id, []).append(o)
 
@@ -790,6 +827,8 @@ async def customer_finance_table(db: AsyncSession) -> list[dict]:
             "market_orders": sum(1 for o in m_list if o.status == MarketOrderStatus.DELIVERED),
         })
 
+    if start is not None or end is not None:
+        rows = [r for r in rows if r["rides"] or r["flash"] or r["food_orders"] or r["market_orders"]]
     rows.sort(key=lambda r: r["total_spend"], reverse=True)
     return rows
 
@@ -814,15 +853,15 @@ async def customer_finance_detail(db: AsyncSession, customer_id: int) -> Optiona
     txns = tq.scalars().all()
 
     bq = await db.execute(
-        select(Booking).where(Booking.customer_id == c.id).order_by(Booking.id.desc()).limit(100)
+        select(Booking).where(Booking.customer_id == c.id).order_by(Booking.id.desc())
     )
     bookings = bq.scalars().all()
     fq = await db.execute(
-        select(FoodOrder).where(FoodOrder.customer_id == c.id).order_by(FoodOrder.id.desc()).limit(100)
+        select(FoodOrder).where(FoodOrder.customer_id == c.id).order_by(FoodOrder.id.desc())
     )
     foods = fq.scalars().all()
     mq = await db.execute(
-        select(MarketOrder).where(MarketOrder.customer_id == c.id).order_by(MarketOrder.id.desc()).limit(100)
+        select(MarketOrder).where(MarketOrder.customer_id == c.id).order_by(MarketOrder.id.desc())
     )
     markets = mq.scalars().all()
 
@@ -1049,7 +1088,7 @@ async def vendor_finance_table(db: AsyncSession) -> list[dict]:
             if o.status == MarketOrderStatus.DELIVERED:
                 items_revenue += _dec(o.final_amount) - _dec(o.delivery_fee)
                 delivery_fee_total += _dec(o.delivery_fee)
-                _, platform_cut = _food_split(o)
+                _, platform_cut = _market_split(o)
                 platform_commission += platform_cut
                 delivered += 1
             elif o.status == MarketOrderStatus.CANCELLED:
@@ -1102,7 +1141,7 @@ async def vendor_finance_detail(db: AsyncSession, vendor_id: int) -> Optional[di
     orders_view: list[dict] = []
     for o in orders:
         df = _dec(o.delivery_fee)
-        _, cm = _food_split(o)
+        _, cm = _market_split(o)
         items = _dec(o.final_amount) - df
         if o.status == MarketOrderStatus.DELIVERED:
             items_revenue += items
