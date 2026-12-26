@@ -13,7 +13,7 @@ from sqlalchemy import select
 import app.models  # noqa: F401  (registers every table for create_all)
 from app.database import AsyncSessionLocal, Base, engine
 from app.models import SystemSettings
-from app.services import road_distance_service as rds
+from app.services import maps_service, road_distance_service as rds
 from app.services.fare_service import calculate_fare, calculate_fares_bulk, estimate_duration_min, haversine_km
 from fare_cases import frozen_clock, install
 
@@ -104,8 +104,13 @@ async def test_fares_use_the_road_route(monkeypatch):
         await engine.dispose()
 
 
+def _reply(*metres):
+    return {"status": "OK", "routes": [{"overview_polyline": {"points": "abc"}, "legs": [
+        {"distance": {"value": m}, "duration": {"value": 60}, "steps": []} for m in metres]}]}
+
+
 class _Client:
-    """Stands in for httpx.AsyncClient inside road_distance_service."""
+    """Stands in for httpx.AsyncClient inside maps_service."""
     replies: list = []
     sent: list = []
 
@@ -123,34 +128,38 @@ class _Client:
         reply = _Client.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
-        return SimpleNamespace(json=lambda: reply)
-
-
-def _route_reply(*metres):
-    return {"status": "OK", "routes": [{"legs": [{"distance": {"value": m}} for m in metres]}]}
+        return SimpleNamespace(status_code=200, json=lambda: reply)
 
 
 async def test_google_lookup(monkeypatch):
-    monkeypatch.setattr(rds.httpx, "AsyncClient", _Client)
-    monkeypatch.setattr(rds.settings, "GOOGLE_MAPS_API_KEY", "test-key")
-    monkeypatch.setattr(rds, "_cache", {})
+    monkeypatch.setattr(maps_service.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(maps_service.settings, "GOOGLE_MAPS_API_KEY", "test-key")
+    monkeypatch.setattr(maps_service.settings, "MAPS_PROXY_ENABLED", True)
+    monkeypatch.setattr(maps_service, "_route_cache", {})
+    monkeypatch.setattr(maps_service, "_route_inflight", {})
     _Client.sent = []
 
-    _Client.replies = [_route_reply(1200, 2448)]
+    _Client.replies = [_reply(1200, 2448)]
     assert await rds.road_km([FORT, BORELLA, GALLE_FACE]) == 3.648, "legs are added up"
     sent = _Client.sent[-1]
     assert (sent["origin"], sent["waypoints"], sent["destination"], sent["mode"]) == (
         "6.9344000,79.8428000", "6.9147000,79.8778000", "6.9271000,79.8612000", "driving")
 
     assert await rds.road_km([(6.93441, 79.84281), BORELLA, GALLE_FACE]) == 3.648
-    assert len(_Client.sent) == 1, "a route within ~11 m of a recent one is answered from the cache"
+    line = await maps_service.route([FORT, BORELLA, GALLE_FACE])
+    assert line["distance_m"] == 3648 and len(_Client.sent) == 1, "the map line and the fare share one lookup"
 
-    _Client.replies = [{"status": "ZERO_RESULTS"}, TimeoutError(), _route_reply(900)]
+    _Client.replies = [{"status": "ZERO_RESULTS"}, TimeoutError(), _reply(900)]
     assert await rds.road_km([FORT, GALLE_FACE]) is None, "no route"
     assert await rds.road_km([FORT, GALLE_FACE]) is None, "Google too slow"
     assert await rds.road_km([FORT, GALLE_FACE]) == 0.9, "failures aren't cached"
     assert "waypoints" not in _Client.sent[-1]
 
-    monkeypatch.setattr(rds.settings, "GOOGLE_MAPS_API_KEY", "")
+    monkeypatch.setattr(maps_service.settings, "MAPS_PROXY_ENABLED", False)
+    _Client.replies = [_reply(1500)]
+    assert await rds.road_km([GALLE_FACE, FORT]) == 1.5, "maps for the apps switched off: fares still use the road"
+    assert await maps_service.route([GALLE_FACE, FORT]) is None, "and the apps get no line"
+
+    monkeypatch.setattr(maps_service.settings, "GOOGLE_MAPS_API_KEY", "")
     assert await rds.road_km([BORELLA, FORT]) is None, "no key: straight line"
     assert await rds.road_km([FORT]) is None

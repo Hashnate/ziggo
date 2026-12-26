@@ -27,6 +27,9 @@ DETAILS_URL = "https://maps.googleapis.com/maps/api/place/details/json"
 TIMEOUT_SECONDS = 6.0
 ROUTE_CACHE_SECONDS = 30 * 60
 MAX_CACHED_ROUTES = 5000
+# A shorter road is used when it is at most this much slower than Google's quickest one.
+SLOWER_OK_SHARE = 0.10
+SLOWER_OK_SECONDS = 120
 GEOCODE_MAX_KM = 10          # Google sometimes ranks a far-away place first (Kinniya -> Hanoi)
 AUTOCOMPLETE_RADIUS_M = 50000
 # Sri Lanka with a margin. Nothing outside it is asked of Google.
@@ -64,9 +67,9 @@ def over_limit(user_id: int, kind: str, per_hour: int) -> bool:
     return False
 
 
-async def _call(api: str, url: str, params: dict) -> Optional[dict]:
+async def _call(api: str, url: str, params: dict, for_fare: bool = False) -> Optional[dict]:
     """One Google request. Returns the answer when its status is OK or ZERO_RESULTS."""
-    if not enabled():
+    if not (settings.GOOGLE_MAPS_API_KEY if for_fare else enabled()):
         return None
     started = time.monotonic()
     status = "?"
@@ -94,15 +97,30 @@ def _clean_instruction(html: str) -> str:
     return _SPACES.sub(" ", _TAGS.sub(" ", html or "")).strip()
 
 
+def _total(r: dict, what: str) -> int:
+    """A route's "distance" (metres) or "duration" (seconds), summed over its legs."""
+    return sum(int((leg.get(what) or {}).get("value") or 0) for leg in r.get("legs") or [])
+
+
+def _best_route(routes: list[dict]) -> dict:
+    """The shortest of Google's routes that is about as quick as its quickest one.
+
+    Google's first route can be a long way round that saves a few seconds: Idiman ->
+    Kinniya Bridge came back as 5.4 km, 14 seconds quicker than the 4.3 km road
+    everyone takes. Fares follow the distance, so customers paid for the detour."""
+    fastest = min(_total(r, "duration") for r in routes)
+    limit = min(fastest * (1 + SLOWER_OK_SHARE), fastest + SLOWER_OK_SECONDS)
+    return min((r for r in routes if _total(r, "duration") <= limit), key=lambda r: _total(r, "distance"))
+
+
 def _parse_route(data: Optional[dict]) -> Optional[dict]:
-    routes = (data or {}).get("routes") or []
+    routes = [r for r in (data or {}).get("routes") or []
+              if r.get("legs") and (r.get("overview_polyline") or {}).get("points")]
     if not routes:
         return None
-    r = routes[0]
-    legs = r.get("legs") or []
-    polyline = (r.get("overview_polyline") or {}).get("points") or ""
-    if not polyline or not legs:
-        return None
+    r = _best_route(routes)
+    legs = r["legs"]
+    polyline = r["overview_polyline"]["points"]
     steps = []
     for leg in legs:
         for s in leg.get("steps") or []:
@@ -120,21 +138,26 @@ def _parse_route(data: Optional[dict]) -> Optional[dict]:
             })
     return {
         "polyline": polyline,
-        "distance_m": sum(int((leg.get("distance") or {}).get("value") or 0) for leg in legs),
-        "duration_s": sum(int((leg.get("duration") or {}).get("value") or 0) for leg in legs),
+        "distance_m": _total(r, "distance"),
+        "duration_s": _total(r, "duration"),
         "steps": steps,
     }
 
 
-async def route(points: list[tuple[float, float]]) -> Optional[dict]:
+async def route(points: list[tuple[float, float]], for_fare: bool = False) -> Optional[dict]:
     """Driving route through `points` in order (start, stops, end), or None.
+
+    Google is asked for all its routes and _best_route picks one; with stops it only ever
+    gives one. Live traffic (departure_time) is left out on purpose: it changes the road,
+    and so the fare, during the day, and Google charges double for it.
 
     {"polyline": <Google encoded polyline>, "distance_m", "duration_s",
      "steps": [{instruction, maneuver, distance_m, duration_s, start: [lat, lng], end}]}
     The same points (rounded to about 11 m) within 30 minutes share one Google call,
     including calls that arrive while the first one is still waiting for Google.
+    Fares (`for_fare`) keep their lookup while MAPS_PROXY_ENABLED is off.
     """
-    if len(points) < 2:
+    if len(points) < 2 or not (for_fare or enabled()):
         return None
     key = tuple((round(lat, 4), round(lng, 4)) for lat, lng in points)
     hit = _route_cache.get(key)
@@ -151,7 +174,9 @@ async def route(points: list[tuple[float, float]]) -> Optional[dict]:
         params = {"origin": _ll(points[0]), "destination": _ll(points[-1]), "mode": "driving"}
         if len(points) > 2:
             params["waypoints"] = "|".join(_ll(p) for p in points[1:-1])
-        result = _parse_route(await _call("directions", DIRECTIONS_URL, params))
+        else:
+            params["alternatives"] = "true"
+        result = _parse_route(await _call("directions", DIRECTIONS_URL, params, for_fare))
         if result:
             if len(_route_cache) >= MAX_CACHED_ROUTES:
                 _route_cache.clear()

@@ -102,6 +102,7 @@ async def test_route_is_parsed_and_shared(google):
     assert params["origin"] == "6.9000000,79.8500000" and params["destination"] == "6.9070000,79.8570000"
     assert params["waypoints"] == "6.9050000,79.8520000"
     assert params["key"] == "test-key" and params["mode"] == "driving"
+    assert "alternatives" not in params, "with stops Google only gives one route"
 
     again = await maps_service.route([(6.90001, 79.85001), (6.905, 79.852), (6.907, 79.857)])
     assert again == r and len(google.calls) == 1, "points within about 11 m share the cached answer"
@@ -110,6 +111,30 @@ async def test_route_is_parsed_and_shared(google):
     other = [(7.2, 80.6), (7.3, 80.7)]
     first, second = await asyncio.gather(maps_service.route(other), maps_service.route(other))
     assert first == second and len(google.calls) == 1, "a second ask while Google answers the first waits for it"
+
+
+def _choice(name, metres, seconds):
+    return {"overview_polyline": {"points": name}, "legs": [
+        {"distance": {"value": metres}, "duration": {"value": seconds}, "steps": []}]}
+
+
+@pytest.mark.parametrize("routes, expected", [
+    # Google's real answers for Kinniya, 26 Dec 2026 (its own first choice is listed first).
+    ([("a", 5370, 711), ("b", 3975, 653), ("c", 4827, 718)], "b"),  # Kinniya Bridge -> Idiman
+    ([("a", 5370, 708), ("b", 4269, 722), ("c", 5506, 831)], "b"),  # Idiman -> Kinniya Bridge
+    ([("a", 3696, 600), ("b", 3292, 586)], "b"),                    # Kinniya Bridge -> Kuttikarachi
+    ([("a", 5000, 600), ("b", 4000, 661)], "a"),                    # shorter, but over 10% slower
+    ([("a", 90000, 6000), ("b", 80000, 6121)], "a"),                # shorter, but over 2 minutes slower
+    ([("a", 90000, 6000), ("b", 80000, 6120)], "b"),
+    ([("a", 3000, 400)], "a"),
+])
+async def test_shortest_of_the_quick_routes(google, routes, expected):
+    google.replies[maps_service.DIRECTIONS_URL] = {"status": "OK", "routes": [_choice(*r) for r in routes]}
+    r = await maps_service.route([(8.507, 81.191), (8.487, 81.182)])
+    metres, seconds = {name: (m, s) for name, m, s in routes}[expected]
+    assert (r["polyline"], r["distance_m"], r["duration_s"]) == (expected, metres, seconds)
+    (_, params), = google.calls
+    assert params["alternatives"] == "true" and "departure_time" not in params
 
 
 async def test_route_failures(google, monkeypatch):
